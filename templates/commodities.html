@@ -2,7 +2,7 @@
 {% block title %}Commodities — Parra Macro{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/commodities.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/commodities.css') }}?v=2">
 {% endblock %}
 
 {% block content %}
@@ -85,7 +85,7 @@
       return;
     }
 
-    // Flatten into { group, name, commodity, scenarioOrder, scenarioLabels, colors }
+    // Flatten into { group, name, commodity, commodityGroup, scenarioOrder, scenarioLabels, colors }
     const rows = [];
     for (const gName of groupNames) {
       if (state.group !== 'all' && state.group !== gName) continue;
@@ -96,6 +96,7 @@
           group: gName,
           name: cName,
           commodity: c,
+          commodityGroup: g,
           scenarioOrder: (g.scenario_order || []).filter((s) => s !== 'Actual'),
           scenarioLabels: g.scenario_labels || {},
           colors: g.colors || {},
@@ -131,21 +132,186 @@
       `;
     }).join('');
     const slug = row.name.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+    const chart = chartSvg(row);
     return `
       <div class="co-card">
         <h3 class="co-card-title">
           <span>${escapeHtml(row.name)}</span>
           ${latest || `<span class="commodity-ticker">${escapeHtml(c.ticker || '')}</span>`}
         </h3>
+        ${chart}
         <div class="co-scenarios ${row.scenarioOrder.length === 3 ? 'three' : ''}">
           ${chips}
         </div>
         <div class="co-links">
-          <a href="/data/commodities/forecast-${groupSlug(row.group)}">Full forecast &rarr;</a>
+          <a href="/data/commodities/forecast-${groupSlug(row.group)}" class="co-full-forecast">View full forecast &rarr;</a>
           <a href="#methodology" class="co-load-methodology" data-commodity="${slug}">Methodology</a>
         </div>
       </div>
     `;
+  }
+
+  // Per-card inline SVG mini chart: historical quarterly prices as a solid
+  // line + one dashed trajectory per scenario across the forecast horizon.
+  // No external chart library — keeps the /commodities page lean.
+  function chartSvg(row) {
+    const c = row.commodity || {};
+    const scenarios = c.scenarios || {};
+    const scenarioColorsMap = (row.commodityGroup && row.commodityGroup.scenario_colors) || {};
+    const scenarioOrder = row.scenarioOrder || [];
+
+    // Historical: last 8 quarters
+    const histAll = Array.isArray(c.historical) ? c.historical : [];
+    const hist = histAll.slice(-8);
+
+    // Forecast labels (year-explicit "Q1 2027" etc.) come from the group
+    // time context; we re-derive them from any scenario row's own keys.
+    const sampleScenario = scenarioOrder.find(s => scenarios[s]) || scenarioOrder[0];
+    const forecastKeys = sampleScenario
+      ? Object.keys(scenarios[sampleScenario] || {})
+          .filter(k => /^Q[1-4]\s\d{4}$/.test(k))
+          .sort((a, b) => {
+              const [aQ, aY] = a.split(' '); const [bQ, bY] = b.split(' ');
+              return (parseInt(aY, 10) * 10 + parseInt(aQ[1], 10)) -
+                     (parseInt(bY, 10) * 10 + parseInt(bQ[1], 10));
+          })
+      : [];
+
+    // Build a flat [{label, type, value, historical}] timeline for scaling
+    const points = [];
+    hist.forEach(h => {
+      points.push({ label: h.label, value: h.avg_price, type: 'hist' });
+    });
+    const histLen = points.length;
+    forecastKeys.forEach(k => { points.push({ label: k, type: 'fc' }); });
+
+    // Compute scale across all plotted values (hist + all scenario forecasts)
+    const allVals = [];
+    hist.forEach(h => { if (typeof h.avg_price === 'number') allVals.push(h.avg_price); });
+    scenarioOrder.forEach(sn => {
+      const s = scenarios[sn] || {};
+      forecastKeys.forEach(k => {
+        const v = s[k];
+        if (typeof v === 'number') allVals.push(v);
+      });
+    });
+    if (!allVals.length) return '<div class="co-mini-chart-empty">No history or forecast data</div>';
+
+    const minV = Math.min(...allVals);
+    const maxV = Math.max(...allVals);
+    const span = Math.max(maxV - minV, 1e-6);
+    const padPct = 0.08;
+    const vMin = minV - span * padPct;
+    const vMax = maxV + span * padPct;
+
+    const W = 280, H = 90;
+    const pad = { l: 10, r: 32, t: 8, b: 20 };
+    const innerW = W - pad.l - pad.r;
+    const innerH = H - pad.t - pad.b;
+    const n = points.length;
+    const xAt = i => pad.l + (i * innerW) / Math.max(1, n - 1);
+    const yAt = v => pad.t + innerH - ((v - vMin) / (vMax - vMin)) * innerH;
+
+    const forecastStartIdx = histLen;         // index where forecast begins
+    const anchorIdx = Math.max(0, histLen - 1); // last historical point (anchor)
+    const anchorX = xAt(anchorIdx);
+
+    // Historical polyline
+    const histPts = hist
+      .map((h, i) => (typeof h.avg_price === 'number' ? `${xAt(i)},${yAt(h.avg_price)}` : null))
+      .filter(Boolean)
+      .join(' ');
+
+    // Historical area (subtle)
+    const histAreaPath = hist.length
+      ? (() => {
+          const segs = hist
+            .map((h, i) => typeof h.avg_price === 'number' ? `L ${xAt(i)} ${yAt(h.avg_price)}` : null)
+            .filter(Boolean);
+          if (!segs.length) return '';
+          const first = segs[0].slice(2); // strip "L "
+          return `M ${first} ${segs.slice(1).join(' ')} L ${xAt(histLen - 1)} ${H - pad.b} L ${xAt(0)} ${H - pad.b} Z`;
+        })()
+      : '';
+
+    // Per-scenario forecast polylines
+    const scenarioPaths = scenarioOrder.map(sn => {
+      const s = scenarios[sn];
+      if (!s) return '';
+      // Build points: start from anchor (last historical price) then forecast values
+      const lastHistVal = hist.length ? hist[hist.length - 1].avg_price : null;
+      const forecastVals = forecastKeys.map(k => s[k]);
+      const seq = [];
+      if (typeof lastHistVal === 'number') {
+        seq.push({ x: anchorX, y: yAt(lastHistVal) });
+      }
+      forecastVals.forEach((v, i) => {
+        if (typeof v === 'number') {
+          seq.push({ x: xAt(forecastStartIdx + i), y: yAt(v) });
+        }
+      });
+      if (seq.length < 2) return '';
+      const d = 'M ' + seq.map(p => `${p.x} ${p.y}`).join(' L ');
+      const color = scenarioColorsMap[sn] || scenarioBaseColor(sn);
+      const sClass = sceneChipClass(sn);
+      // Endpoint label — value at last forecast horizon
+      const last = seq[seq.length - 1];
+      const lastVal = forecastVals[forecastVals.length - 1];
+      const lastLabel = typeof lastVal === 'number'
+        ? `<text x="${last.x + 4}" y="${last.y + 3}" class="co-mini-endlabel" fill="${color}">${fmtPrice(lastVal)}</text>`
+        : '';
+      return `<path d="${d}" fill="none" stroke="${color}" stroke-width="1.6" stroke-dasharray="3,2.5" class="co-mini-scen-${sClass}" />` + lastLabel;
+    }).join('');
+
+    // Forecast-portion background shading
+    const fcShade = forecastKeys.length > 1
+      ? `<rect x="${xAt(forecastStartIdx)}" y="${pad.t}" width="${W - pad.r - xAt(forecastStartIdx)}" height="${innerH}" class="co-mini-fcshade" />`
+      : '';
+
+    // Vertical separator between history and forecast
+    const sepX = xAt(forecastStartIdx);
+    const separator = forecastKeys.length && histLen
+      ? `<line x1="${sepX}" x2="${sepX}" y1="${pad.t}" y2="${H - pad.b}" class="co-mini-separator" />`
+      : '';
+
+    // X-axis ticks: show leftmost historical label, forecast boundary, last forecast label
+    const ticks = [];
+    if (hist.length) {
+      ticks.push({ x: xAt(0), txt: hist[0].label.replace(' Q', ' Q') });
+    }
+    if (forecastKeys.length) {
+      ticks.push({ x: xAt(n - 1), txt: forecastKeys[forecastKeys.length - 1] });
+    }
+    const tickEls = ticks.map(t => {
+      const anchor = t.x < W / 2 ? 'start' : 'end';
+      return `<text x="${t.x}" y="${H - 6}" class="co-mini-tick" text-anchor="${anchor}">${escapeHtml(t.txt)}</text>`;
+    }).join('');
+
+    // Y-axis min/max annotations (right side)
+    const yLabels =
+      `<text x="${W - pad.r + 4}" y="${yAt(maxV) + 3}" class="co-mini-ylabel">${fmtPrice(maxV)}</text>` +
+      `<text x="${W - pad.r + 4}" y="${yAt(minV) + 3}" class="co-mini-ylabel">${fmtPrice(minV)}</text>`;
+
+    return `
+      <div class="co-mini-chart">
+        <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" width="100%" height="100%" aria-hidden="true">
+          ${fcShade}
+          ${separator}
+          ${histAreaPath ? `<path d="${histAreaPath}" class="co-mini-histarea" />` : ''}
+          ${histPts ? `<polyline points="${histPts}" fill="none" class="co-mini-histline" stroke-width="1.8" />` : ''}
+          ${scenarioPaths}
+          ${tickEls}
+          ${yLabels}
+        </svg>
+      </div>
+    `;
+  }
+
+  function scenarioBaseColor(scenarioName) {
+    const cls = sceneChipClass(scenarioName);
+    if (cls === 'bull') return 'var(--co-good, #10b981)';
+    if (cls === 'bear') return 'var(--co-bad, #ef4444)';
+    return 'var(--co-accent, #3b82f6)';
   }
 
   // Pick a 1Y-ahead point out of the scenario row. Backend rows are keyed
