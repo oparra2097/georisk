@@ -1473,8 +1473,17 @@
 
         // ── Helper: parse year from label ──
         function labelYear(l) {
-            if (l.includes(' Q')) return parseInt(l.split(' Q')[0]);
-            if (l.includes("'")) return 2000 + parseInt(l.split("'")[1]);
+            if (!l) return data.forecast_year || new Date().getFullYear();
+            const bare = String(l).replace('*', '').trim();
+            const parts = bare.split(/\s+/);
+            if (parts.length === 2) {
+                // "2026 Q3" (historical) → year is parts[0]
+                if (/^\d{4}$/.test(parts[0])) return parseInt(parts[0], 10);
+                // "Q3 2027" (forecast) → year is parts[1]
+                if (/^\d{4}$/.test(parts[1])) return parseInt(parts[1], 10);
+            }
+            // Legacy "Q3'27" fallback
+            if (bare.includes("'")) return 2000 + parseInt(bare.split("'")[1], 10);
             return data.forecast_year || new Date().getFullYear();
         }
 
@@ -1652,47 +1661,47 @@
             },
         }));
 
-        // ── Table: always show yearly averages ──
+        // ── Table: quarterly forecast values per commodity ──
+        // Columns: Commodity · Unit · Spot · Q+1..Q+4 · FY current · FY next.
+        // Addresses the UX ask to clearly show forecast quarters (not a
+        // yearly-average rollup) and to make the forecast year explicit.
         const thead = document.getElementById('panel-thead');
         const tbody = document.getElementById('panel-tbody');
         if (thead && tbody) {
-            const yearMap = {};
-            allQLabels.forEach(l => {
-                const yr = labelYear(l);
-                if (!yearMap[yr]) yearMap[yr] = {};
-                Object.entries(commodities).forEach(([name]) => {
-                    if (!yearMap[yr][name]) yearMap[yr][name] = [];
-                    // Use the first scenario's data for table
-                    const scMap = commodityScenMaps[name][scenariosToShow[0]];
-                    const v = scMap[l];
-                    if (v != null) yearMap[yr][name].push(v);
-                });
-            });
+            const activeScenarioLocal = isAllScenarios ? scenariosToShow[0] : scenario;
+            const forecastOnlyLabels = forecastLabels.filter((_, i) => labelTypes[i] === 'forecast');
+            const currentYear = data.forecast_year || new Date().getFullYear();
+            const nextYear = currentYear + 1;
 
-            const sortedYears = Object.keys(yearMap).map(Number).sort();
-            const forecastYear = data.forecast_year || new Date().getFullYear();
-
-            let hdr = '<tr><th>Commodity</th><th>Unit</th>';
-            sortedYears.forEach(yr => {
-                const cls = yr >= forecastYear ? ' class="col-forecast"' : '';
-                hdr += '<th' + cls + '>' + yr + '</th>';
+            let hdr = '<tr>'
+                + '<th rowspan="2">Commodity</th>'
+                + '<th rowspan="2">Unit</th>'
+                + '<th rowspan="2" class="tright">Spot</th>'
+                + '<th colspan="' + forecastOnlyLabels.length + '" class="tcenter col-forecast">Quarterly forecast (' + escapeHtml(activeScenarioLocal) + ')</th>'
+                + '<th rowspan="2" class="tright">FY ' + currentYear + '</th>'
+                + '<th rowspan="2" class="tright col-forecast">FY ' + nextYear + '</th>'
+                + '</tr><tr>';
+            forecastOnlyLabels.forEach(l => {
+                hdr += '<th class="tright col-forecast">' + escapeHtml(l) + '</th>';
             });
             hdr += '</tr>';
             thead.innerHTML = hdr;
 
             let rows = '';
+            const DASH = '—';
             Object.entries(commodities).forEach(([name, info]) => {
-                rows += '<tr><td>' + name + '</td><td>' + (info.unit || '') + '</td>';
-                sortedYears.forEach(yr => {
-                    const vals = (yearMap[yr] || {})[name] || [];
-                    const cls = yr >= forecastYear ? ' class="col-forecast"' : '';
-                    if (vals.length > 0) {
-                        const avg = vals.reduce((s, v) => s + v, 0) / vals.length;
-                        rows += '<td' + cls + '>' + avg.toFixed(2) + '</td>';
-                    } else {
-                        rows += '<td' + cls + '>\u2014</td>';
-                    }
+                const scenDataLocal = (info.scenarios || {})[activeScenarioLocal] || {};
+                const spot = info.latest_close;
+                rows += '<tr>'
+                    + '<td>' + escapeHtml(name) + '</td>'
+                    + '<td class="tmuted">' + escapeHtml(info.unit || '') + '</td>'
+                    + '<td class="tright">' + (spot != null ? spot.toFixed(2) : DASH) + '</td>';
+                forecastOnlyLabels.forEach(l => {
+                    const v = scenDataLocal[l];
+                    rows += '<td class="tright col-forecast">' + (v != null ? v.toFixed(2) : DASH) + '</td>';
                 });
+                rows += '<td class="tright">' + (scenDataLocal.FY != null ? scenDataLocal.FY.toFixed(2) : DASH) + '</td>';
+                rows += '<td class="tright col-forecast">' + (scenDataLocal.FY2 != null ? scenDataLocal.FY2.toFixed(2) : DASH) + '</td>';
                 rows += '</tr>';
             });
             tbody.innerHTML = rows;
@@ -1729,13 +1738,18 @@
         if (histSection) histSection.style.display = 'none';
     }
 
-    // Convert a forecast label like "2026 Q4" to the consensus key "Q4_2026"
-    // used in data/consensus.yaml.
+    // Convert a forecast/history label to the consensus key "Q4_2026" used in
+    // data/consensus.yaml. Accepts either "2026 Q4" (historical format) or
+    // "Q4 2026" (forecast label format).
     function labelToConsensusKey(label) {
         if (!label) return null;
-        const parts = String(label).split(' ');
-        if (parts.length === 2 && parts[1].startsWith('Q')) {
-            return parts[1] + '_' + parts[0];
+        const parts = String(label).replace('*', '').trim().split(/\s+/);
+        if (parts.length !== 2) return null;
+        if (parts[0].startsWith('Q') && /^\d{4}$/.test(parts[1])) {
+            return parts[0] + '_' + parts[1];       // "Q4 2026" → "Q4_2026"
+        }
+        if (parts[1].startsWith('Q') && /^\d{4}$/.test(parts[0])) {
+            return parts[1] + '_' + parts[0];       // "2026 Q4" → "Q4_2026"
         }
         return null;
     }
@@ -2018,7 +2032,67 @@
         });
         cardsHtml += '</div>';
 
-        summary.innerHTML = kpiHtml + cardsHtml;
+        // ── "Us vs Street" divergence table ──
+        // For each commodity, show our forecast (active scenario) vs consensus
+        // median across all horizon labels. Only commodities with at least
+        // one consensus entry are included.
+        let vsStreetHtml = '';
+        const commodityRows = Object.entries(commodities).map(([name, info]) => {
+            const scenData = (info.scenarios || {})[activeScenario] || {};
+            const medianMap = consensusMedianByLabel(info.consensus || [], horizonLabels);
+            const nBanks = (info.consensus || []).length;
+            if (nBanks === 0 || Object.keys(medianMap).length === 0) return null;
+            return { name, info, scenData, medianMap, nBanks };
+        }).filter(Boolean);
+
+        if (commodityRows.length > 0) {
+            vsStreetHtml = '<div class="forecast-vs-street">'
+                + '<div class="forecast-vs-street-header">'
+                +   '<h3 class="forecast-vs-street-title">Us vs Street</h3>'
+                +   '<span class="forecast-vs-street-sub">' + escapeHtml(activeScenario) + ' forecast vs median of ' + commodityRows.length + ' banks per commodity</span>'
+                + '</div>'
+                + '<div class="forecast-vs-street-table-wrap">'
+                + '<table class="forecast-vs-street-table"><thead><tr>'
+                +   '<th>Commodity</th>'
+                +   '<th>Unit</th>'
+                +   '<th class="tcenter">Banks</th>';
+            horizonLabels.forEach(l => {
+                vsStreetHtml += '<th colspan="3" class="tcenter">' + escapeHtml(l) + '</th>';
+            });
+            vsStreetHtml += '</tr><tr class="forecast-vs-street-subheader">'
+                +   '<th></th><th></th><th></th>';
+            horizonLabels.forEach(() => {
+                vsStreetHtml += '<th class="tright">Us</th><th class="tright">Street</th><th class="tright">Δ%</th>';
+            });
+            vsStreetHtml += '</tr></thead><tbody>';
+            commodityRows.forEach(({ name, info, scenData, medianMap, nBanks }) => {
+                vsStreetHtml += '<tr>'
+                    + '<td><span class="spot-card-swatch" style="background:' + (groupColors[name] || Theme.c('accent')) + '"></span>' + escapeHtml(name) + '</td>'
+                    + '<td class="tmuted">' + escapeHtml(info.unit || '') + '</td>'
+                    + '<td class="tcenter tmuted">' + nBanks + '</td>';
+                horizonLabels.forEach(l => {
+                    const ours = scenData[l];
+                    const theirs = medianMap[l];
+                    if (ours != null && theirs != null) {
+                        const pct = ((ours - theirs) / Math.abs(theirs)) * 100;
+                        const cls = Math.abs(pct) < 2 ? 'delta-neutral'
+                            : (pct > 0 ? 'delta-up' : 'delta-down');
+                        const sign = pct >= 0 ? '+' : '';
+                        vsStreetHtml += '<td class="tright">' + ours.toFixed(2) + '</td>'
+                            + '<td class="tright">' + theirs.toFixed(2) + '</td>'
+                            + '<td class="tright vs-street-delta ' + cls + '">' + sign + pct.toFixed(1) + '%</td>';
+                    } else {
+                        vsStreetHtml += '<td class="tright">' + (ours != null ? ours.toFixed(2) : '—') + '</td>'
+                            + '<td class="tright tmuted">' + (theirs != null ? theirs.toFixed(2) : '—') + '</td>'
+                            + '<td class="tright tmuted">—</td>';
+                    }
+                });
+                vsStreetHtml += '</tr>';
+            });
+            vsStreetHtml += '</tbody></table></div></div>';
+        }
+
+        summary.innerHTML = kpiHtml + cardsHtml + vsStreetHtml;
 
         // Render sparklines after mount (canvas elements exist now)
         Object.entries(commodities).forEach(([name, info]) => {
@@ -2256,6 +2330,81 @@
                 });
             });
 
+        // ── Consensus overlay: median line + per-bank dots ──
+        const consensus = Array.isArray(info.consensus) ? info.consensus : [];
+        const horizonLabels = forecastLabels.filter((_, i) => labelTypes[i] === 'forecast');
+        if (consensus.length > 0 && horizonLabels.length > 0) {
+            // Per-horizon {bankSource: price} and median series
+            const medianMap = consensusMedianByLabel(consensus, horizonLabels);
+            const hasMedian = Object.keys(medianMap).length > 0;
+
+            if (hasMedian) {
+                // Median line across horizon labels (null elsewhere)
+                const medianData = allLabels.map((l, i) => {
+                    if (i < forecastStartIdx) return null;
+                    const fl = forecastLabels[i - forecastStartIdx];
+                    const v = medianMap[fl];
+                    return typeof v === 'number' ? v : null;
+                });
+                datasets.push({
+                    label: 'Consensus median',
+                    data: medianData,
+                    borderColor: Theme.c('ink-2') || '#cbd5e1',
+                    backgroundColor: 'transparent',
+                    borderWidth: 2,
+                    borderDash: [2, 2],
+                    pointRadius: 3,
+                    pointHitRadius: 8,
+                    pointStyle: 'rectRot',
+                    pointBackgroundColor: Theme.c('ink-2') || '#cbd5e1',
+                    pointBorderColor: Theme.c('ink-2') || '#cbd5e1',
+                    fill: false,
+                    tension: 0,
+                    spanGaps: true,
+                    order: 5,
+                });
+
+                // Per-bank scatter: one dataset per bank; dots only.
+                // Keep the consensus list small (< ~12 banks) so legend doesn't
+                // explode — colour-cycle through COLORS when more.
+                const bankPalette = ['#64748b', '#94a3b8', '#78716c', '#a78bfa', '#38bdf8',
+                                     '#fb7185', '#facc15', '#4ade80', '#fb923c', '#e879f9'];
+                consensus.forEach((entry, bi) => {
+                    const src = entry && entry.source ? entry.source : 'Bank';
+                    const dotColor = bankPalette[bi % bankPalette.length];
+                    const dotData = allLabels.map((l, i) => {
+                        if (i < forecastStartIdx) return null;
+                        const fl = forecastLabels[i - forecastStartIdx];
+                        const key = labelToConsensusKey(fl);
+                        const v = entry.quarters && key ? entry.quarters[key] : null;
+                        return typeof v === 'number' && Number.isFinite(v) ? v : null;
+                    });
+                    const hasPoint = dotData.some(v => v != null);
+                    if (!hasPoint) return;
+                    datasets.push({
+                        label: src,
+                        data: dotData,
+                        borderColor: 'rgba(0,0,0,0)',
+                        backgroundColor: dotColor,
+                        borderWidth: 0,
+                        pointRadius: 4,
+                        pointHoverRadius: 6,
+                        pointHitRadius: 8,
+                        pointStyle: 'circle',
+                        pointBackgroundColor: dotColor,
+                        pointBorderColor: Theme.c('surface-2') || '#1f2937',
+                        pointBorderWidth: 1,
+                        showLine: false,
+                        fill: false,
+                        tension: 0,
+                        spanGaps: true,
+                        _consensusBank: true,
+                        order: 3,
+                    });
+                });
+            }
+        }
+
         const unit = info.unit || '';
 
         PD.setChart('main', new Chart(ctx, {
@@ -2273,7 +2422,7 @@
                             usePointStyle: true, pointStyle: 'line',
                             filter: (legendItem, chartData) => {
                                 const ds = chartData.datasets[legendItem.datasetIndex];
-                                return !ds._bandBoundary;
+                                return !ds._bandBoundary && !ds._consensusBank;
                             },
                         }
                     },

@@ -259,7 +259,9 @@ def _get_time_context():
     # Current quarter label
     current_q_label = f'Q{current_quarter}'
 
-    # Rolling forecast: next 4 quarters after current (wraps into next year)
+    # Rolling forecast: next 4 quarters after current (wraps into next year).
+    # Labels are always year-explicit ("Q2 2027") so the UI never leaves a
+    # viewer guessing whether a quarter is this year or next.
     forecast_quarters = []  # list of (year, quarter_num, display_label)
     for i in range(1, 5):
         fq = current_quarter + i
@@ -267,11 +269,7 @@ def _get_time_context():
         if fq > 4:
             fq -= 4
             fy += 1
-        # Label: "Q2" if same year, "Q1'27" if next year
-        if fy == year:
-            label = f'Q{fq}'
-        else:
-            label = f"Q{fq}'{str(fy)[-2:]}"
+        label = f'Q{fq} {fy}'
         forecast_quarters.append((fy, fq, label))
 
     # Determine which years are covered → build FY labels
