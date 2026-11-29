@@ -116,6 +116,63 @@
   font-weight: 400;
 }
 
+/* Mini chart (SVG) — historical line + per-scenario forecast trajectories */
+.co-mini-chart {
+  position: relative;
+  width: 100%;
+  height: 100px;
+  margin: 2px 0 4px;
+}
+.co-mini-chart svg { display: block; overflow: visible; }
+
+.co-mini-histline {
+  stroke: var(--co-text-dim, #94a3b8);
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.co-mini-histarea {
+  fill: var(--co-text-dim, #94a3b8);
+  opacity: 0.12;
+}
+.co-mini-fcshade {
+  fill: var(--co-accent, #3b82f6);
+  opacity: 0.04;
+}
+.co-mini-separator {
+  stroke: var(--co-border, rgba(255,255,255,0.1));
+  stroke-width: 1;
+  stroke-dasharray: 2,3;
+}
+.co-mini-scen-base { stroke: var(--co-accent, #3b82f6); }
+.co-mini-scen-bull { stroke: var(--co-good, #10b981); }
+.co-mini-scen-bear { stroke: var(--co-bad, #ef4444); }
+
+.co-mini-tick {
+  font-size: 9px;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  fill: var(--co-text-mute);
+}
+.co-mini-ylabel {
+  font-size: 9px;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  fill: var(--co-text-mute);
+}
+.co-mini-endlabel {
+  font-size: 9px;
+  font-weight: 700;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+}
+.co-mini-chart-empty {
+  height: 100px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: var(--co-text-mute);
+  background: color-mix(in srgb, var(--co-text) 3%, transparent);
+  border-radius: 6px;
+}
+
 /* Scenario chips */
 .co-scenarios {
   display: grid;
@@ -186,6 +243,19 @@
   background: var(--co-accent);
   color: var(--ink-strong);
   border-color: var(--co-accent);
+}
+
+/* Promote "View full forecast" so the user sees the primary CTA on the card */
+.co-links a.co-full-forecast {
+  background: color-mix(in srgb, var(--co-accent) 15%, transparent);
+  color: var(--co-accent);
+  border-color: color-mix(in srgb, var(--co-accent) 40%, transparent);
+  flex: 1;
+  text-align: center;
+}
+.co-links a.co-full-forecast:hover {
+  background: var(--co-accent);
+  color: var(--ink-strong, #fff);
 }
 
 .co-empty {
