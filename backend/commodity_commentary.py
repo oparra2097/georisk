@@ -33,6 +33,16 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CACHE_DIR = os.path.join(_REPO_ROOT, 'data', 'cache', 'commodity_commentary')
 os.makedirs(CACHE_DIR, exist_ok=True)
 
+# Bump when the prompt / schema / model changes so previously cached entries
+# (including failure records) are regenerated instead of served stale.
+COMMENTARY_SCHEMA = 2
+
+# Automated commentary is a worker/batch use case — one shot per commodity per
+# day. We use the current-generation Sonnet (cheaper than Opus and sufficient
+# for structured desk-note output). The economist chat keeps using
+# Config.ANTHROPIC_MODEL independently.
+COMMENTARY_MODEL = 'claude-sonnet-5-5'
+
 # How long we'll serve a cached entry whose key still matches before we try
 # to regenerate in the background. Keeps the "fresh enough" window wide so
 # a view of the dashboard doesn't trigger a bunch of LLM calls.
@@ -204,8 +214,14 @@ def _build_context(commodity: str) -> Optional[dict]:
 
 
 def _context_key(ctx: dict) -> str:
-    """Stable key for the inputs — used to decide if we need to regenerate."""
+    """Stable key for the inputs — used to decide if we need to regenerate.
+
+    Includes COMMENTARY_SCHEMA so any prompt / model / schema change
+    invalidates previously cached entries (success or failure).
+    """
     probe = {
+        'schema': COMMENTARY_SCHEMA,
+        'model': COMMENTARY_MODEL,
         'our_forecast': ctx.get('our_forecast_base'),
         'consensus_medians': ctx.get('consensus_medians'),
         'latest_close': ctx.get('latest_close'),
@@ -287,19 +303,22 @@ def _format_context_for_claude(ctx: dict) -> str:
     return '\n'.join(lines)
 
 
-def _call_claude(ctx: dict) -> Optional[dict]:
-    """Invoke the Anthropic SDK. Returns parsed JSON dict or None on failure."""
+def _call_claude(ctx: dict):
+    """Invoke the Anthropic SDK.
+
+    Returns (parsed_json_dict, error_message). Exactly one is non-None.
+    """
     api_key = Config.ANTHROPIC_API_KEY
     if not api_key:
         logger.warning('ANTHROPIC_API_KEY not set — commentary generation skipped')
-        return None
+        return None, 'ANTHROPIC_API_KEY not configured'
 
     try:
         from anthropic import Anthropic
         client = Anthropic(api_key=api_key)
     except Exception as e:
         logger.error(f'anthropic client init failed: {e}')
-        return None
+        return None, f'SDK init: {type(e).__name__}: {e}'
 
     user_prompt = (
         'Here is the context for your note:\n\n'
@@ -310,14 +329,17 @@ def _call_claude(ctx: dict) -> Optional[dict]:
 
     try:
         resp = client.messages.create(
-            model=Config.ANTHROPIC_MODEL,
-            max_tokens=800,
+            model=COMMENTARY_MODEL,
+            max_tokens=1024,
+            thinking={'type': 'adaptive'},
+            output_config={'effort': 'medium'},
             system=SYSTEM_PROMPT,
             messages=[{'role': 'user', 'content': user_prompt}],
         )
     except Exception as e:
-        logger.warning(f'commentary LLM call failed for {ctx.get("commodity")}: {e}')
-        return None
+        err = f'{type(e).__name__}: {e}'
+        logger.warning(f'commentary LLM call failed for {ctx.get("commodity")}: {err}')
+        return None, err
 
     # Pull first text block
     txt = ''
@@ -326,19 +348,20 @@ def _call_claude(ctx: dict) -> Optional[dict]:
             txt = block.text
             break
     if not txt:
-        return None
+        return None, 'response had no text block'
 
     # Strip any accidental code fencing
     cleaned = re.sub(r'^```(?:json)?\s*|\s*```$', '', txt.strip(), flags=re.MULTILINE)
     try:
         obj = json.loads(cleaned)
     except Exception as e:
-        logger.warning(f'commentary JSON parse failed for {ctx.get("commodity")}: {e}; raw={txt[:200]!r}')
-        return None
+        err = f'JSON parse: {type(e).__name__}: {e}; raw={txt[:200]!r}'
+        logger.warning(f'commentary JSON parse failed for {ctx.get("commodity")}: {err}')
+        return None, err
 
     # Minimal shape validation
     if not isinstance(obj, dict) or 'thesis' not in obj:
-        return None
+        return None, f'JSON missing required field "thesis"; keys={list(obj.keys()) if isinstance(obj, dict) else type(obj).__name__}'
 
     # Clean up / enforce field types
     def _as_list(v):
@@ -354,7 +377,7 @@ def _call_claude(ctx: dict) -> Optional[dict]:
         'risks': _as_list(obj.get('risks')),
         'consensus_stance': str(obj.get('consensus_stance', '')),
         'confidence': str(obj.get('confidence', '')).lower() or 'medium',
-    }
+    }, None
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -400,14 +423,17 @@ def generate_commentary(commodity: str, *, force: bool = False) -> Optional[dict
         if not force and _is_cache_fresh(cached, ctx_key):
             return cached
 
-        result = _call_claude(ctx)
+        result, err = _call_claude(ctx)
         now = datetime.now(timezone.utc)
         if not result:
             # Preserve previous good content if we have it; bump failure count
+            # and record the actual error so we can diagnose without digging
+            # through logs.
             failure_count = (cached.get('failure_count', 0) if cached else 0) + 1
             if cached and cached.get('commentary'):
                 cached['failure_count'] = failure_count
                 cached['last_failure_at'] = now.isoformat()
+                cached['last_error'] = err
                 _save_cached(commodity, cached)
                 return cached
             # No previous content — write a minimal failure record
@@ -420,6 +446,7 @@ def generate_commentary(commodity: str, *, force: bool = False) -> Optional[dict
                 'commentary': None,
                 'failure_count': failure_count,
                 'last_failure_at': now.isoformat(),
+                'last_error': err,
             }
             _save_cached(commodity, payload)
             return payload
