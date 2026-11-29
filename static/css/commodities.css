@@ -173,6 +173,203 @@
   border-radius: 6px;
 }
 
+/* Per-card chart toolbar (expand / csv / png) */
+.co-chart-wrap {
+  position: relative;
+}
+.co-chart-tools {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity .12s ease;
+}
+.co-card:hover .co-chart-tools,
+.co-card:focus-within .co-chart-tools {
+  opacity: 1;
+}
+.co-chart-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  background: color-mix(in srgb, var(--co-text) 4%, transparent);
+  color: var(--co-text-dim);
+  border: 1px solid var(--co-border);
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background .1s, color .1s, border-color .1s;
+}
+.co-chart-tool:hover,
+.co-chart-tool:focus-visible {
+  background: var(--co-accent);
+  color: var(--ink-strong, #fff);
+  border-color: var(--co-accent);
+  outline: none;
+}
+
+/* Enlarged-chart modal */
+body.co-modal-open {
+  overflow: hidden;
+}
+.co-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(0, 0, 0, 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.co-modal-overlay[hidden] {
+  display: none;
+}
+.co-modal {
+  width: min(900px, 100%);
+  max-height: calc(100vh - 48px);
+  background: var(--co-surface);
+  border: 1px solid var(--co-border);
+  border-radius: 12px;
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+}
+.co-modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+}
+.co-modal-title {
+  font-size: 20px;
+  font-weight: 700;
+  margin: 0;
+  color: var(--co-text);
+  letter-spacing: -0.01em;
+}
+.co-modal-title .commodity-spot {
+  font-size: 13px;
+  color: var(--co-text-dim);
+  font-weight: 600;
+  margin-left: 6px;
+}
+.co-modal-sub {
+  font-size: 12px;
+  color: var(--co-text-mute);
+  margin: 2px 0 0;
+}
+.co-modal-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.co-modal-action {
+  padding: 6px 12px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  background: color-mix(in srgb, var(--co-text) 4%, transparent);
+  color: var(--co-text-dim);
+  border: 1px solid var(--co-border);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background .1s, color .1s, border-color .1s;
+}
+.co-modal-action:hover,
+.co-modal-action:focus-visible {
+  background: var(--co-accent);
+  color: var(--ink-strong, #fff);
+  border-color: var(--co-accent);
+  outline: none;
+}
+.co-modal-close {
+  background: transparent;
+  border: 0;
+  color: var(--co-text-mute);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+.co-modal-close:hover {
+  color: var(--co-text);
+  background: color-mix(in srgb, var(--co-text) 6%, transparent);
+}
+.co-modal-body {
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.co-modal-chart {
+  width: 100%;
+  height: 300px;
+  margin-bottom: 14px;
+}
+.co-modal-chart .co-mini-chart {
+  height: 100%;
+}
+.co-modal-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  margin-top: 4px;
+}
+.co-modal-table th,
+.co-modal-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--co-border) 60%, transparent);
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--co-text);
+}
+.co-modal-table th:first-child,
+.co-modal-table td:first-child {
+  text-align: left;
+  font-weight: 600;
+}
+.co-modal-table thead th {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--co-text-mute);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--co-text) 3%, transparent);
+}
+.co-modal-table td.co-modal-scen-base { color: var(--co-accent); }
+.co-modal-table td.co-modal-scen-bull { color: var(--co-good); }
+.co-modal-table td.co-modal-scen-bear { color: var(--co-bad); }
+.co-modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  border-top: 1px solid var(--co-border);
+  padding-top: 12px;
+}
+.co-modal-footer a {
+  font-size: 12px;
+  padding: 6px 14px;
+  border-radius: 6px;
+  text-decoration: none;
+  font-weight: 600;
+  color: var(--co-accent);
+  background: color-mix(in srgb, var(--co-accent) 15%, transparent);
+  border: 1px solid color-mix(in srgb, var(--co-accent) 40%, transparent);
+}
+.co-modal-footer a:hover {
+  background: var(--co-accent);
+  color: var(--ink-strong, #fff);
+}
+
 /* Scenario chips */
 .co-scenarios {
   display: grid;

@@ -2,7 +2,7 @@
 {% block title %}Commodities — Parra Macro{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/commodities.css') }}?v=3">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/commodities.css') }}?v=4">
 {% endblock %}
 
 {% block content %}
@@ -38,6 +38,26 @@
       caveats. Files live under <code>docs/commodities/*.md</code>.
     </div>
   </details>
+
+  <!-- Enlarged-chart modal, shared by all cards. Opens when a card's
+       "Expand" button is clicked; body gets injected per commodity. -->
+  <div class="co-modal-overlay" id="co-modal-overlay" hidden>
+    <div class="co-modal" role="dialog" aria-modal="true" aria-labelledby="co-modal-title">
+      <div class="co-modal-header">
+        <div>
+          <h2 class="co-modal-title" id="co-modal-title">Commodity</h2>
+          <p class="co-modal-sub" id="co-modal-sub"></p>
+        </div>
+        <div class="co-modal-actions">
+          <button class="co-modal-action" id="co-modal-csv" type="button" title="Download data as CSV">CSV</button>
+          <button class="co-modal-action" id="co-modal-png" type="button" title="Download chart as PNG">PNG</button>
+          <button class="co-modal-close" type="button" aria-label="Close" id="co-modal-close">&times;</button>
+        </div>
+      </div>
+      <div class="co-modal-body" id="co-modal-body"></div>
+      <div class="co-modal-footer" id="co-modal-footer"></div>
+    </div>
+  </div>
 </div>
 {% endblock %}
 
@@ -138,13 +158,32 @@
     }).join('');
     const slug = row.name.toLowerCase().replace(/[^a-z0-9]+/g, '_');
     const chart = chartSvg(row);
+    const safeName = escapeHtml(row.name).replace(/"/g, '&quot;');
+    const toolbar = `
+      <div class="co-chart-tools">
+        <button class="co-chart-tool" type="button" data-co-action="expand" data-co-commodity="${safeName}" title="Expand chart">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+        </button>
+        <button class="co-chart-tool" type="button" data-co-action="csv" data-co-commodity="${safeName}" title="Download data (CSV)">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>CSV</span>
+        </button>
+        <button class="co-chart-tool" type="button" data-co-action="png" data-co-commodity="${safeName}" title="Download chart (PNG)">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+          <span>PNG</span>
+        </button>
+      </div>
+    `;
     return `
-      <div class="co-card">
+      <div class="co-card" data-co-card="${safeName}">
         <h3 class="co-card-title">
           <span>${escapeHtml(row.name)}</span>
           ${latest || `<span class="commodity-ticker">${escapeHtml(c.ticker || '')}</span>`}
         </h3>
-        ${chart}
+        <div class="co-chart-wrap">
+          ${chart}
+          ${toolbar}
+        </div>
         <div class="co-scenarios ${row.scenarioOrder.length === 3 ? 'three' : ''}">
           ${chips}
         </div>
@@ -155,6 +194,323 @@
       </div>
     `;
   }
+
+  // ── Interactive chart actions: expand, CSV, PNG ─────────────────────
+  // All three work off the inline SVG already rendered inside the card,
+  // so no re-render is needed and nothing has to hit the server.
+
+  function findRowByName(name) {
+    if (!state.data) return null;
+    const groups = state.data.groups || {};
+    for (const [gName, g] of Object.entries(groups)) {
+      const c = (g.commodities || {})[name];
+      if (c) {
+        return {
+          group: gName, name, commodity: c, commodityGroup: g,
+          scenarioOrder: (g.scenario_order || []).filter(s => s !== 'Actual'),
+          scenarioLabels: g.scenario_labels || {},
+          colors: g.colors || {},
+        };
+      }
+    }
+    return null;
+  }
+
+  function csvForCommodity(row) {
+    const c = row.commodity || {};
+    const scenarios = c.scenarios || {};
+    const forecastYear = (state.data && state.data.forecast_year) || new Date().getFullYear();
+    const actualRow = scenarios.Actual || {};
+
+    // History: full array from backend + current-year completed/current-q
+    const histAll = Array.isArray(c.historical) ? c.historical : [];
+    const currentYear = [];
+    ['Q1', 'Q2', 'Q3', 'Q4'].forEach((qk) => {
+      const v = actualRow[qk];
+      const sv = actualRow[qk + '*'];
+      if (typeof v === 'number') currentYear.push({ label: `${forecastYear} ${qk}`, value: v, type: 'actual' });
+      else if (typeof sv === 'number') currentYear.push({ label: `${forecastYear} ${qk}`, value: sv, type: 'current_q_nowcast' });
+    });
+    const historicalRows = histAll
+      .map(h => ({ label: h.label, value: h.avg_price, type: 'historical' }))
+      .concat(currentYear);
+
+    // Forecast: for each scenario, all quarter keys
+    const forecastRows = [];
+    row.scenarioOrder.forEach(sn => {
+      const s = scenarios[sn];
+      if (!s) return;
+      Object.keys(s)
+        .filter(k => /^Q[1-4]\s\d{4}$/.test(k))
+        .sort((a, b) => {
+            const [aQ, aY] = a.split(' '); const [bQ, bY] = b.split(' ');
+            return (parseInt(aY, 10) * 10 + parseInt(aQ[1], 10)) -
+                   (parseInt(bY, 10) * 10 + parseInt(bQ[1], 10));
+        })
+        .forEach(k => {
+          const v = s[k];
+          if (typeof v === 'number') forecastRows.push({ label: k, value: v, type: 'forecast', scenario: sn });
+        });
+      // FY / FY2 annual rollups too
+      ['FY', 'FY2'].forEach((fyKey, idx) => {
+        const val = s[fyKey];
+        if (typeof val === 'number') {
+          const year = forecastYear + (fyKey === 'FY' ? 0 : 1);
+          forecastRows.push({ label: `FY ${year}`, value: val, type: 'forecast_fy', scenario: sn });
+        }
+      });
+    });
+
+    const unit = c.unit || '';
+    const lines = [];
+    lines.push(['Commodity', 'Group', 'Period', 'Value', 'Unit', 'Type', 'Scenario'].join(','));
+    historicalRows.forEach(r => {
+      lines.push([csvCell(row.name), csvCell(row.group), csvCell(r.label), r.value, csvCell(unit), r.type, ''].join(','));
+    });
+    forecastRows.forEach(r => {
+      lines.push([csvCell(row.name), csvCell(row.group), csvCell(r.label), r.value, csvCell(unit), r.type, csvCell(r.scenario || '')].join(','));
+    });
+    return lines.join('\n');
+  }
+
+  function csvCell(v) {
+    if (v == null) return '';
+    const s = String(v);
+    if (/[",\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+    return s;
+  }
+
+  function downloadBlob(filename, text, mime) {
+    const blob = new Blob([text], { type: mime || 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }, 100);
+  }
+
+  function slugify(name) {
+    return String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  }
+
+  function handleCsvDownload(commodityName) {
+    const row = findRowByName(commodityName);
+    if (!row) return;
+    const csv = csvForCommodity(row);
+    const today = new Date().toISOString().slice(0, 10);
+    downloadBlob(`parramacro-${slugify(commodityName)}-${today}.csv`, csv, 'text/csv;charset=utf-8');
+  }
+
+  // Convert an inline SVG node to a PNG blob and trigger a download.
+  // Rasterises via an offscreen Image + 2D canvas at 2x density.
+  function svgToPng(svgEl, filename) {
+    if (!svgEl) return;
+    // Inline computed styles so the exported image doesn't depend on the
+    // stylesheet. We only need colors and stroke properties.
+    const cloned = svgEl.cloneNode(true);
+    cloned.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    // Give the clone an explicit pixel size derived from the rendered one.
+    const rect = svgEl.getBoundingClientRect();
+    const viewBox = svgEl.getAttribute('viewBox') || '';
+    const vb = viewBox.split(/\s+/).map(Number);
+    const vbW = vb[2] || rect.width;
+    const vbH = vb[3] || rect.height;
+    const outW = Math.max(600, Math.round(rect.width * 2));
+    const outH = Math.round(outW * (vbH / vbW));
+    cloned.setAttribute('width', outW);
+    cloned.setAttribute('height', outH);
+    // Inline style tags for the classes our chart uses (chart-specific
+    // selectors only — no need to drag the whole page stylesheet).
+    const styleEl = document.createElement('style');
+    styleEl.textContent = chartExportCss();
+    cloned.insertBefore(styleEl, cloned.firstChild);
+
+    const svgText = new XMLSerializer().serializeToString(cloned);
+    const svgBlob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(svgBlob);
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = outW; canvas.height = outH;
+      const ctx = canvas.getContext('2d');
+      // Fill with surface color so transparency renders as the card bg.
+      ctx.fillStyle = getComputedStyle(document.body).getPropertyValue('--co-surface').trim() || '#0f172a';
+      ctx.fillRect(0, 0, outW, outH);
+      ctx.drawImage(img, 0, 0, outW, outH);
+      URL.revokeObjectURL(url);
+      canvas.toBlob((pngBlob) => {
+        if (!pngBlob) return;
+        const pngUrl = URL.createObjectURL(pngBlob);
+        const a = document.createElement('a');
+        a.href = pngUrl;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => {
+          document.body.removeChild(a);
+          URL.revokeObjectURL(pngUrl);
+        }, 100);
+      }, 'image/png');
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      alert('Failed to render PNG');
+    };
+    img.src = url;
+  }
+
+  // CSS the PNG export embeds — stylesheet-independent copies of the
+  // chart classes so the exported image looks like the card chart.
+  function chartExportCss() {
+    const fg = getComputedStyle(document.body);
+    const dim = fg.getPropertyValue('--co-text-dim').trim() || '#94a3b8';
+    const mute = fg.getPropertyValue('--co-text-mute').trim() || '#64748b';
+    const accent = fg.getPropertyValue('--co-accent').trim() || '#3b82f6';
+    const good = fg.getPropertyValue('--co-good').trim() || '#10b981';
+    const bad = fg.getPropertyValue('--co-bad').trim() || '#ef4444';
+    const border = fg.getPropertyValue('--co-border').trim() || 'rgba(255,255,255,0.1)';
+    return `
+      .co-mini-histline{stroke:${dim};stroke-linejoin:round;stroke-linecap:round}
+      .co-mini-histarea{fill:${dim};opacity:0.12}
+      .co-mini-fcshade{fill:${accent};opacity:0.04}
+      .co-mini-separator{stroke:${border};stroke-width:1;stroke-dasharray:2,3}
+      .co-mini-scen-base{stroke:${accent}}
+      .co-mini-scen-bull{stroke:${good}}
+      .co-mini-scen-bear{stroke:${bad}}
+      .co-mini-tick,.co-mini-ylabel{font-size:9px;font-family:ui-monospace,Menlo,Consolas,monospace;fill:${mute}}
+      .co-mini-endlabel{font-size:9px;font-weight:700;font-family:ui-monospace,Menlo,Consolas,monospace}
+    `;
+  }
+
+  function handlePngDownload(commodityName) {
+    const card = document.querySelector('.co-card[data-co-card="' + CSS.escape(commodityName) + '"]');
+    const svg = card ? card.querySelector('.co-mini-chart svg') : null;
+    if (!svg) { alert('No chart found'); return; }
+    const today = new Date().toISOString().slice(0, 10);
+    svgToPng(svg, `parramacro-${slugify(commodityName)}-${today}.png`);
+  }
+
+  // Modal — enlarged chart + chip row + a quarterly values table.
+  function openModalForCommodity(commodityName) {
+    const row = findRowByName(commodityName);
+    if (!row) return;
+    const overlay = document.getElementById('co-modal-overlay');
+    const title = document.getElementById('co-modal-title');
+    const sub = document.getElementById('co-modal-sub');
+    const body = document.getElementById('co-modal-body');
+    const footer = document.getElementById('co-modal-footer');
+    if (!overlay || !body) return;
+
+    const c = row.commodity || {};
+    const unit = c.unit ? ` <span class="commodity-unit">${escapeHtml(c.unit)}</span>` : '';
+    title.innerHTML = escapeHtml(commodityName)
+      + (c.latest_close != null
+          ? ` <span class="commodity-spot">${fmtPrice(c.latest_close)}${unit}</span>`
+          : '');
+    sub.textContent = row.group + ' · ' + (c.ticker || '');
+
+    // Render a larger chart (same SVG routine, but we'll scale via CSS)
+    const big = chartSvg(row);
+    // Chips
+    const scenarios = c.scenarios || {};
+    const chips = row.scenarioOrder.map((sName) => {
+      const s = scenarios[sName] || {};
+      const val = pickHorizon(s);
+      const cls = sceneChipClass(sName);
+      const titleTxt = (row.scenarioLabels[sName] || '').replace(/"/g, '&quot;');
+      return `
+        <div class="co-scenario ${cls}" title="${titleTxt}">
+          <span class="label">${escapeHtml(shortLabel(sName))}</span>
+          <span class="value">${val != null ? fmtPrice(val) : '—'}</span>
+          <span class="horizon">${horizonLabel(s)}</span>
+        </div>
+      `;
+    }).join('');
+
+    // Quarterly values table across forecast horizons for each scenario
+    const forecastKeys = Object.keys(scenarios[row.scenarioOrder[0]] || {})
+      .filter(k => /^Q[1-4]\s\d{4}$/.test(k))
+      .sort((a, b) => {
+          const [aQ, aY] = a.split(' '); const [bQ, bY] = b.split(' ');
+          return (parseInt(aY, 10) * 10 + parseInt(aQ[1], 10)) -
+                 (parseInt(bY, 10) * 10 + parseInt(bQ[1], 10));
+      });
+    let tableHtml = '';
+    if (forecastKeys.length) {
+      tableHtml = '<table class="co-modal-table"><thead><tr><th>Scenario</th>';
+      forecastKeys.forEach(k => { tableHtml += `<th>${escapeHtml(k)}</th>`; });
+      tableHtml += '<th>FY</th><th>FY next</th></tr></thead><tbody>';
+      row.scenarioOrder.forEach(sn => {
+        const s = scenarios[sn] || {};
+        tableHtml += `<tr><td class="co-modal-scen-${sceneChipClass(sn)}">${escapeHtml(sn)}</td>`;
+        forecastKeys.forEach(k => {
+          const v = s[k];
+          tableHtml += `<td>${typeof v === 'number' ? fmtPrice(v) : '—'}</td>`;
+        });
+        tableHtml += `<td>${typeof s.FY === 'number' ? fmtPrice(s.FY) : '—'}</td>`;
+        tableHtml += `<td>${typeof s.FY2 === 'number' ? fmtPrice(s.FY2) : '—'}</td>`;
+        tableHtml += '</tr>';
+      });
+      tableHtml += '</tbody></table>';
+    }
+
+    body.innerHTML = `
+      <div class="co-modal-chart">${big}</div>
+      <div class="co-scenarios ${row.scenarioOrder.length === 3 ? 'three' : ''}" style="padding-top:0;border-top:0;margin-bottom:12px;">
+        ${chips}
+      </div>
+      ${tableHtml}
+    `;
+    footer.innerHTML = `
+      <a href="/data/commodities/forecast-${groupSlug(row.group)}" class="co-full-forecast">View full forecast &rarr;</a>
+    `;
+
+    // Wire the modal toolbar CSV/PNG to this commodity
+    document.getElementById('co-modal-csv').onclick = () => handleCsvDownload(commodityName);
+    document.getElementById('co-modal-png').onclick = () => {
+      // Use the modal's enlarged SVG as the source for the export so the
+      // PNG matches what the user is looking at.
+      const svg = body.querySelector('.co-mini-chart svg');
+      if (!svg) return;
+      const today = new Date().toISOString().slice(0, 10);
+      svgToPng(svg, `parramacro-${slugify(commodityName)}-${today}.png`);
+    };
+
+    overlay.hidden = false;
+    document.body.classList.add('co-modal-open');
+  }
+
+  function closeModal() {
+    const overlay = document.getElementById('co-modal-overlay');
+    if (!overlay) return;
+    overlay.hidden = true;
+    document.body.classList.remove('co-modal-open');
+  }
+
+  // Delegated listeners for the per-card toolbar + modal controls.
+  document.addEventListener('click', (e) => {
+    const toolBtn = e.target.closest('[data-co-action]');
+    if (toolBtn) {
+      e.preventDefault();
+      const action = toolBtn.getAttribute('data-co-action');
+      const cName = toolBtn.getAttribute('data-co-commodity');
+      if (action === 'expand') openModalForCommodity(cName);
+      else if (action === 'csv') handleCsvDownload(cName);
+      else if (action === 'png') handlePngDownload(cName);
+      return;
+    }
+    if (e.target.id === 'co-modal-close' || e.target.id === 'co-modal-overlay') {
+      closeModal();
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeModal();
+  });
 
   // Per-card inline SVG mini chart: historical quarterly prices as a solid
   // line + one dashed trajectory per scenario across the forecast horizon.
