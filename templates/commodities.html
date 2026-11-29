@@ -2,7 +2,7 @@
 {% block title %}Commodities — Parra Macro{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/commodities.css') }}?v=2">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/commodities.css') }}?v=3">
 {% endblock %}
 
 {% block content %}
@@ -79,7 +79,12 @@
     if (!state.data) return;
 
     const groups = (state.data.groups) || {};
-    const groupNames = Object.keys(groups);
+    // Force Energy first on the overview; the tabs already follow this order
+    // (All | Oil & Gas | Agriculture | Metals) and the cards should too.
+    const GROUP_PRIORITY = { 'Oil & Gas': 0, 'Agriculture': 1, 'Metals': 2 };
+    const groupNames = Object.keys(groups).sort(
+      (a, b) => (GROUP_PRIORITY[a] ?? 99) - (GROUP_PRIORITY[b] ?? 99)
+    );
     if (!groupNames.length) {
       grid.innerHTML = '<div class="co-empty">No forecast groups returned by the API. Retry in a moment or open <a href="/data">/data</a> for the full view.</div>';
       return;
@@ -160,9 +165,47 @@
     const scenarioColorsMap = (row.commodityGroup && row.commodityGroup.scenario_colors) || {};
     const scenarioOrder = row.scenarioOrder || [];
 
-    // Historical: last 8 quarters
+    // Historical (prior years): `c.historical` holds quarterly averages for
+    // years year-HISTORY_YEARS .. year-1. The BACKEND SPEC excludes the
+    // current year from that array, so if we plotted only histAll the chart
+    // would jump from Q4 last-year straight to Q1 next-year — missing all
+    // completed quarters in the current year. Pull those + the current-
+    // quarter nowcast from the Actual scenario row and append them so the
+    // chart's history runs right up to today.
     const histAll = Array.isArray(c.historical) ? c.historical : [];
-    const hist = histAll.slice(-8);
+    const actualRow = scenarios.Actual || {};
+    const forecastYear = (state.data && state.data.forecast_year) || new Date().getFullYear();
+
+    const currentYearHist = [];
+    // Completed Q1/Q2/Q3 of current year are keyed "Q1".."Q3" in actualRow
+    // with type 'actual'; current quarter is "Q4*" (or similar) with type
+    // 'current_q'. Pull them in order and label them with the current year.
+    ['Q1', 'Q2', 'Q3', 'Q4'].forEach((qk) => {
+      const val = actualRow[qk];
+      const starVal = actualRow[qk + '*'];
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        currentYearHist.push({
+          year: forecastYear,
+          quarter: parseInt(qk[1], 10),
+          label: `${forecastYear} ${qk}`,
+          avg_price: val,
+          current: false,
+        });
+      } else if (typeof starVal === 'number' && Number.isFinite(starVal)) {
+        // current-quarter nowcast (asterisk-suffixed key)
+        currentYearHist.push({
+          year: forecastYear,
+          quarter: parseInt(qk[1], 10),
+          label: `${forecastYear} ${qk}`,
+          avg_price: starVal,
+          current: true,
+        });
+      }
+    });
+
+    // Combine, then take last 8 points so the chart isn't cramped.
+    const combinedHist = histAll.concat(currentYearHist);
+    const hist = combinedHist.slice(-8);
 
     // Forecast labels (year-explicit "Q1 2027" etc.) come from the group
     // time context; we re-derive them from any scenario row's own keys.
