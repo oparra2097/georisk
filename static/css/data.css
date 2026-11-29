@@ -522,6 +522,105 @@
 }
 
 
+/* ===== "Us vs Street" divergence table (Phase B) ===== */
+
+.forecast-vs-street {
+    margin-top: 6px;
+    margin-bottom: 18px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 14px;
+}
+
+.forecast-vs-street-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 10px;
+    margin-bottom: 8px;
+    flex-wrap: wrap;
+}
+
+.forecast-vs-street-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+    margin: 0;
+}
+
+.forecast-vs-street-sub {
+    font-size: 11px;
+    color: var(--text-muted);
+}
+
+.forecast-vs-street-table-wrap {
+    overflow-x: auto;
+}
+
+.forecast-vs-street-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+}
+
+.forecast-vs-street-table th,
+.forecast-vs-street-table td {
+    padding: 6px 10px;
+    border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+    text-align: left;
+    white-space: nowrap;
+}
+
+.forecast-vs-street-table thead th {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+    font-weight: 600;
+    background: color-mix(in srgb, var(--ink-strong) 3%, transparent);
+}
+
+.forecast-vs-street-subheader th {
+    text-transform: none;
+    letter-spacing: 0;
+    font-weight: 500;
+    background: transparent;
+    border-bottom: 1px solid var(--border);
+}
+
+.forecast-vs-street-table tbody tr:hover {
+    background: color-mix(in srgb, var(--ink-strong) 3%, transparent);
+}
+
+.forecast-vs-street-table .tright { text-align: right; }
+.forecast-vs-street-table .tcenter { text-align: center; }
+.forecast-vs-street-table .tmuted { color: var(--text-muted); }
+
+/* Shared table helper classes (also used by the Phase B quarterly table) */
+.data-table .tright,
+.data-table th.tright { text-align: right; }
+.data-table .tcenter,
+.data-table th.tcenter { text-align: center; }
+.data-table .tmuted { color: var(--text-muted); }
+
+.forecast-vs-street-table .vs-street-delta {
+    font-weight: 600;
+}
+
+.forecast-vs-street-table .vs-street-delta.delta-up {
+    color: var(--red, #ef4444);
+}
+
+.forecast-vs-street-table .vs-street-delta.delta-down {
+    color: var(--green, #10b981);
+}
+
+.forecast-vs-street-table .vs-street-delta.delta-neutral {
+    color: var(--text-muted);
+}
+
+
 /* ===== Chart ===== */
 
 .chart-container {

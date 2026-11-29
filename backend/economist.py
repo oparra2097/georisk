@@ -115,6 +115,20 @@ TOOLS = [
         }
     },
     {
+        "name": "get_commodity_consensus",
+        "description": "Get published bank / institutional consensus forecasts for one commodity so you can cite who said what. Returns each contributor (Goldman Sachs, JPMorgan, UBS, Morgan Stanley, Citi, TD Securities, EIA STEO, USDA WASDE, etc.) with their forecast quarters and annual averages, as-of publication date, and a short note. Use this whenever a question asks about what the Street expects, where consensus is, or how our forecast compares. Pass the display name that matches commodities_forecast.COMMODITIES (e.g. 'WTI Crude', 'Brent Crude', 'Gold', 'Copper', 'Cocoa').",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "commodity": {
+                    "type": "string",
+                    "description": "Commodity display name (e.g. 'WTI Crude', 'Gold', 'Copper'). Case-sensitive."
+                }
+            },
+            "required": ["commodity"]
+        }
+    },
+    {
         "name": "get_central_bank_reserves",
         "description": "Get IMF data on central bank reserves by country — total reserves, FX reserves, gold reserves (gold_reserves = USD market value; gold_tonnes = direct fine-troy-ounce volume in metric tonnes, World Gold Council / IMF methodology) over time. Useful for analyzing reserve accumulation trends, central-bank gold buying, and de-dollarization.",
         "input_schema": {
@@ -283,6 +297,41 @@ def _execute_tool(name, input_data):
                                     keys = sorted(h.keys())[-4:]
                                     item["history"] = {k: h[k] for k in keys}
             return json.dumps(data)
+
+        elif name == "get_commodity_consensus":
+            commodity = (input_data.get("commodity") or "").strip()
+            if not commodity:
+                return json.dumps({"error": "Missing 'commodity' argument"})
+            try:
+                from backend.data_sources import consensus_tracker
+                all_consensus = consensus_tracker.get_consensus_data() or {}
+            except Exception as e:
+                return json.dumps({"error": f"consensus unavailable: {e}"})
+            entries = all_consensus.get(commodity, [])
+            if not entries:
+                return json.dumps({
+                    "commodity": commodity,
+                    "entries": [],
+                    "note": "No consensus entries on file for this commodity. "
+                            "Covered commodities: " + ", ".join(sorted(all_consensus.keys())),
+                })
+            # Trim each entry to the fields a cite needs; cap total size.
+            trimmed = []
+            for e in entries[:20]:
+                trimmed.append({
+                    "source":    e.get("source"),
+                    "as_of":     e.get("as_of") or e.get("published"),
+                    "note":      e.get("note"),
+                    "unit":      e.get("unit"),
+                    "quarters":  e.get("quarters") or {},
+                    "fy":        e.get("fy") or {},
+                })
+            return json.dumps({
+                "commodity": commodity,
+                "entries": trimmed,
+                "count": len(entries),
+                "sources": sorted({e.get("source", "") for e in entries if e.get("source")}),
+            })
 
         elif name == "get_central_bank_reserves":
             from backend.data_sources.imf_cofer import get_cofer_data

@@ -540,6 +540,49 @@ def get_forecasts():
     return jsonify(data)
 
 
+@api_bp.route('/consensus', defaults={'commodity': None})
+@api_bp.route('/consensus/<path:commodity>')
+def get_consensus(commodity):
+    """Return market consensus forecasts from the consensus tracker.
+
+    Without a commodity → ``{all: {commodity_name: [...entries]}, sources,
+    count}``. With a commodity name → ``{commodity, entries}``. Entries
+    carry ``{source, as_of, published, note, unit, quarters, fy}`` per
+    the consensus_tracker schema.
+    """
+    try:
+        from backend.data_sources import consensus_tracker
+    except Exception as e:
+        return jsonify({'error': f'consensus tracker unavailable: {e}'}), 503
+
+    try:
+        all_data = consensus_tracker.get_consensus_data() or {}
+    except Exception as e:
+        return jsonify({'error': f'consensus fetch failed: {e}'}), 500
+
+    if commodity:
+        entries = all_data.get(commodity, [])
+        return jsonify({
+            'commodity': commodity,
+            'entries': entries,
+            'count': len(entries),
+            'sources': sorted({e.get('source', '') for e in entries if e.get('source')}),
+        })
+
+    total = sum(len(v) for v in all_data.values())
+    all_sources = set()
+    for entries in all_data.values():
+        for e in entries:
+            if e.get('source'):
+                all_sources.add(e['source'])
+    return jsonify({
+        'all': all_data,
+        'sources': sorted(all_sources),
+        'commodities_count': len(all_data),
+        'entries_count': total,
+    })
+
+
 # Map commodity display names → methodology markdown file names.
 _METHODOLOGY_FILES = {
     'WTI Crude':        'wti_crude.md',

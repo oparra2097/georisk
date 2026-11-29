@@ -152,9 +152,11 @@
   // by quarter (Q1..Q4) + FY + FY2. FY = end of forecast year, FY2 = next.
   function pickHorizon(scenarioRow) {
     if (!scenarioRow) return null;
-    if (scenarioRow.FY != null) return scenarioRow.FY;
+    // Prefer the next-year horizon — it is fully inside the forecast window.
+    // Current-year FY mixes actuals and the current-quarter nowcast, which
+    // is misleading once we are late in the calendar year.
     if (scenarioRow.FY2 != null) return scenarioRow.FY2;
-    // Fall back to the last numeric quarter value in the row.
+    if (scenarioRow.FY != null) return scenarioRow.FY;
     for (const key of ['Q4', 'Q3', 'Q2', 'Q1']) {
       if (scenarioRow[key] != null) return scenarioRow[key];
     }
@@ -163,8 +165,9 @@
 
   function horizonLabel(scenarioRow) {
     if (!scenarioRow) return '';
-    if (scenarioRow.FY != null) return 'FY end';
-    if (scenarioRow.FY2 != null) return 'FY next';
+    const yr = (state.data && state.data.forecast_year) || new Date().getFullYear();
+    if (scenarioRow.FY2 != null) return 'FY ' + (yr + 1);
+    if (scenarioRow.FY != null) return 'FY ' + yr;
     return 'latest Q';
   }
 
