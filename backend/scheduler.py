@@ -132,6 +132,35 @@ def init_scheduler(app):
     )
     logger.info("Commodity commentary daily refresh scheduled (08:15 UTC).")
 
+    # Job 4c: One-shot commentary warm-up ~90s after boot.
+    # On a fresh container (first deploy, cold boot) the commentary cache is
+    # often empty. The daily cron doesn't fire until 08:15 UTC, so viewers
+    # hitting /commodities right after a deploy would see an empty Desk
+    # Notes section until then. A short delayed one-shot — not at import,
+    # so the request serving path isn't blocked — populates the cache for
+    # any commodity whose context hasn't been generated yet.
+    def _commentary_warmup():
+        try:
+            from backend import commodity_commentary
+            summary = commodity_commentary.refresh_all(force=False)
+            logger.info(
+                f"Commodity commentary warm-up: ok={len(summary.get('ok', []))} "
+                f"failed={len(summary.get('failed', []))} skipped={len(summary.get('skipped', []))}"
+            )
+        except Exception as e:
+            logger.error(f"Commodity commentary warm-up failed: {e}")
+
+    from datetime import datetime, timedelta, timezone
+    scheduler.add_job(
+        func=_commentary_warmup,
+        trigger='date',
+        run_date=datetime.now(timezone.utc) + timedelta(seconds=90),
+        id='commentary_warmup',
+        replace_existing=True,
+        max_instances=1,
+    )
+    logger.info("Commodity commentary one-shot warm-up scheduled (+90s from boot).")
+
     # Job 5: GDP nowcast refresh every 6 hours
     # Use the dynamic resolver — Config.FRED_API_KEY is frozen at import
     # time and may be empty even when env var is set.
