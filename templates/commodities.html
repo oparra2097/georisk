@@ -2,7 +2,7 @@
 {% block title %}Commodities — Parra Macro{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/commodities.css') }}?v=4">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/commodities.css') }}?v=5">
 {% endblock %}
 
 {% block content %}
@@ -29,6 +29,20 @@
   <div class="co-grid" id="co-grid">
     <div class="co-empty">Loading commodity forecasts…</div>
   </div>
+
+  <!-- AI-generated commentary feed (Phase C) -->
+  <section class="co-commentary-section" id="co-commentary-section">
+    <header class="co-commentary-header">
+      <div>
+        <h2 class="co-commentary-title">Desk notes</h2>
+        <p class="co-commentary-sub">AI-generated per-commodity thesis + risks, anchored on our forecast and the Street consensus. Refreshed daily and on every monthly model refit.</p>
+      </div>
+      <div class="co-commentary-meta" id="co-commentary-meta"></div>
+    </header>
+    <div class="co-commentary-grid" id="co-commentary-grid">
+      <div class="co-empty">Loading desk notes…</div>
+    </div>
+  </section>
 
   <details class="co-methodology">
     <summary>Methodology overview</summary>
@@ -79,11 +93,116 @@
     .then((data) => {
       state.data = data;
       renderGrid();
+      loadCommentary();
     })
     .catch((err) => {
       document.getElementById('co-grid').innerHTML =
         `<div class="co-empty">Failed to load forecasts. ${err}</div>`;
     });
+
+  function loadCommentary() {
+    const grid = document.getElementById('co-commentary-grid');
+    const metaEl = document.getElementById('co-commentary-meta');
+    if (!grid) return;
+    fetch('/api/forecasts/commentary')
+      .then((r) => (r.ok ? r.json() : Promise.reject('load failed')))
+      .then((payload) => {
+        const data = payload.commentary || {};
+        const names = Object.keys(data);
+        if (!names.length) {
+          grid.innerHTML = `
+            <div class="co-empty">
+              No desk notes cached yet. ${payload.has_api_key ? 'The scheduler will populate them on its next tick (08:15 UTC daily) — or an admin can POST /api/forecasts/commentary/&lt;commodity&gt;/refresh to kick one off manually.' : 'Commentary requires ANTHROPIC_API_KEY in the environment.'}
+            </div>`;
+          return;
+        }
+        // Order the cards energy-first, same as the forecast grid.
+        const GROUP_PRIORITY = { 'Oil & Gas': 0, 'Agriculture': 1, 'Metals': 2 };
+        const groupFilter = state.group;
+        const rows = names
+          .map((name) => ({ name, entry: data[name] }))
+          .filter((r) => r.entry && r.entry.commentary)
+          .filter((r) => groupFilter === 'all' || r.entry.group === groupFilter)
+          .sort((a, b) => {
+            const ga = GROUP_PRIORITY[a.entry.group] ?? 99;
+            const gb = GROUP_PRIORITY[b.entry.group] ?? 99;
+            return ga - gb || a.name.localeCompare(b.name);
+          });
+        if (!rows.length) {
+          grid.innerHTML = '<div class="co-empty">No desk notes for this group.</div>';
+          return;
+        }
+        grid.innerHTML = rows.map(commentaryCardHtml).join('');
+
+        if (metaEl) {
+          const freshest = rows
+            .map((r) => r.entry.generated_at)
+            .filter(Boolean)
+            .sort()
+            .pop();
+          metaEl.textContent = freshest
+            ? `${rows.length} notes · latest ${freshest.slice(0, 10)}`
+            : `${rows.length} notes`;
+        }
+      })
+      .catch((err) => {
+        grid.innerHTML = `<div class="co-empty">Failed to load desk notes (${err}). Retry in a moment.</div>`;
+      });
+  }
+
+  function commentaryCardHtml({ name, entry }) {
+    const cm = entry.commentary || {};
+    const inputs = entry.inputs || {};
+    const generated = entry.generated_at ? entry.generated_at.slice(0, 10) : '';
+    const confidence = (cm.confidence || 'medium').toLowerCase();
+    const confClass = `co-conf-${confidence}`;
+    const confLabel = confidence.charAt(0).toUpperCase() + confidence.slice(1);
+
+    const tails = (cm.tailwinds || []).map((t) => `<li>${escapeHtml(t)}</li>`).join('');
+    const risks = (cm.risks || []).map((t) => `<li>${escapeHtml(t)}</li>`).join('');
+
+    // Divergence chip: average Δ% across horizons where we have consensus
+    const divs = Object.values(inputs.divergence_pct || {});
+    const avgDiv = divs.length ? divs.reduce((s, v) => s + v, 0) / divs.length : null;
+    const divChip = avgDiv != null
+      ? `<span class="co-div-chip ${Math.abs(avgDiv) < 2 ? 'div-neutral' : (avgDiv > 0 ? 'div-up' : 'div-down')}">
+          ${avgDiv >= 0 ? '+' : ''}${avgDiv.toFixed(1)}% vs Street
+        </span>`
+      : (inputs.bank_count === 0 ? '<span class="co-div-chip div-missing">No consensus on file</span>' : '');
+
+    return `
+      <article class="co-commentary-card">
+        <header class="co-commentary-card-header">
+          <div class="co-commentary-card-title">
+            <h3>${escapeHtml(name)}</h3>
+            <span class="co-commentary-group">${escapeHtml(entry.group || '')}</span>
+          </div>
+          <div class="co-commentary-card-flags">
+            ${divChip}
+            <span class="co-conf-chip ${confClass}" title="Model confidence">${escapeHtml(confLabel)}</span>
+          </div>
+        </header>
+        <p class="co-commentary-thesis">${escapeHtml(cm.thesis || '')}</p>
+        <div class="co-commentary-twocol">
+          <div>
+            <div class="co-commentary-section-label co-tail-label">Tailwinds</div>
+            <ul class="co-commentary-list">${tails || '<li class="co-commentary-empty">—</li>'}</ul>
+          </div>
+          <div>
+            <div class="co-commentary-section-label co-risk-label">Risks</div>
+            <ul class="co-commentary-list">${risks || '<li class="co-commentary-empty">—</li>'}</ul>
+          </div>
+        </div>
+        <div class="co-commentary-stance">
+          <span class="co-commentary-section-label">Vs consensus</span>
+          <p>${escapeHtml(cm.consensus_stance || '')}</p>
+        </div>
+        <footer class="co-commentary-card-footer">
+          <span class="co-commentary-stamp">Generated ${escapeHtml(generated)} · ${inputs.bank_count || 0} banks on file</span>
+        </footer>
+      </article>
+    `;
+  }
 
   document.querySelectorAll('.co-tab').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -91,6 +210,7 @@
       btn.classList.add('active');
       state.group = btn.dataset.group;
       renderGrid();
+      loadCommentary();
     });
   });
 

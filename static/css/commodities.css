@@ -370,6 +370,202 @@ body.co-modal-open {
   color: var(--ink-strong, #fff);
 }
 
+/* ── Desk notes / AI commentary feed (Phase C) ─────────────────────── */
+.co-commentary-section {
+  margin-top: 36px;
+  padding-top: 24px;
+  border-top: 1px solid var(--co-border);
+}
+.co-commentary-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 20px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+.co-commentary-title {
+  font-size: 18px;
+  font-weight: 700;
+  margin: 0;
+  color: var(--co-text);
+  letter-spacing: -0.01em;
+}
+.co-commentary-sub {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--co-text-mute);
+  max-width: 620px;
+  line-height: 1.5;
+}
+.co-commentary-meta {
+  font-size: 11px;
+  color: var(--co-text-mute);
+  padding: 4px 10px;
+  border: 1px solid var(--co-border);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--co-text) 3%, transparent);
+  white-space: nowrap;
+}
+
+.co-commentary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 14px;
+}
+
+.co-commentary-card {
+  background: var(--co-surface);
+  border: 1px solid var(--co-border);
+  border-radius: 10px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: border-color .15s;
+}
+.co-commentary-card:hover { border-color: var(--co-accent); }
+
+.co-commentary-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+.co-commentary-card-title h3 {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--co-text);
+  margin: 0;
+  letter-spacing: -0.01em;
+}
+.co-commentary-group {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--co-text-mute);
+  font-weight: 600;
+}
+
+.co-commentary-card-flags {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.co-div-chip, .co-conf-chip {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 10px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.co-div-chip {
+  background: color-mix(in srgb, var(--co-text) 6%, transparent);
+  color: var(--co-text-mute);
+}
+.co-div-chip.div-up {
+  background: color-mix(in srgb, var(--red, #ef4444) 15%, transparent);
+  color: var(--red, #ef4444);
+}
+.co-div-chip.div-down {
+  background: color-mix(in srgb, var(--green, #10b981) 15%, transparent);
+  color: var(--green, #10b981);
+}
+.co-div-chip.div-neutral {
+  background: color-mix(in srgb, var(--co-text) 8%, transparent);
+  color: var(--co-text-mute);
+}
+.co-div-chip.div-missing {
+  background: transparent;
+  color: var(--co-text-mute);
+  opacity: 0.6;
+  font-style: italic;
+}
+
+.co-conf-chip.co-conf-high {
+  background: color-mix(in srgb, var(--co-good, #10b981) 15%, transparent);
+  color: var(--co-good, #10b981);
+}
+.co-conf-chip.co-conf-medium {
+  background: color-mix(in srgb, var(--co-accent, #3b82f6) 15%, transparent);
+  color: var(--co-accent, #3b82f6);
+}
+.co-conf-chip.co-conf-low {
+  background: color-mix(in srgb, var(--co-bad, #ef4444) 15%, transparent);
+  color: var(--co-bad, #ef4444);
+}
+
+.co-commentary-thesis {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--co-text);
+  margin: 0;
+  font-weight: 500;
+}
+
+.co-commentary-twocol {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--co-border) 60%, transparent);
+}
+
+.co-commentary-section-label {
+  display: block;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--co-text-mute);
+  margin-bottom: 4px;
+}
+.co-commentary-section-label.co-tail-label { color: var(--co-good, #10b981); }
+.co-commentary-section-label.co-risk-label { color: var(--co-bad, #ef4444); }
+
+.co-commentary-list {
+  margin: 0;
+  padding-left: 14px;
+  list-style: disc;
+}
+.co-commentary-list li {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--co-text-dim);
+  margin-bottom: 3px;
+}
+.co-commentary-list li.co-commentary-empty {
+  color: var(--co-text-mute);
+  list-style: none;
+  margin-left: -14px;
+}
+
+.co-commentary-stance {
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--co-border) 60%, transparent);
+}
+.co-commentary-stance p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--co-text);
+  font-style: italic;
+}
+
+.co-commentary-card-footer {
+  margin-top: auto;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--co-border) 60%, transparent);
+}
+.co-commentary-stamp {
+  font-size: 10px;
+  color: var(--co-text-mute);
+  letter-spacing: 0.02em;
+}
+
 /* Scenario chips */
 .co-scenarios {
   display: grid;
