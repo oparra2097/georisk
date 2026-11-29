@@ -94,6 +94,12 @@ def init_scheduler(app):
             commodities_forecast._cache.clear()
         except Exception as e:
             logger.error(f"Commodity model refit failed: {e}")
+        # Regenerate AI commentary whenever the underlying forecast changes.
+        try:
+            from backend import commodity_commentary
+            commodity_commentary.refresh_all(force=True)
+        except Exception as e:
+            logger.error(f"Commodity commentary refresh failed: {e}")
 
     scheduler.add_job(
         func=_refit_commodity_models,
@@ -104,6 +110,27 @@ def init_scheduler(app):
         max_instances=1,
     )
     logger.info("Commodity model monthly refit scheduled (1st of month, 07:00 UTC).")
+
+    # Job 4b: Daily AI commentary refresh (incremental). Commentary only
+    # regenerates when inputs materially change, so a daily tick is cheap
+    # and keeps the feed current between monthly refits — e.g. after a
+    # consensus.yaml update or a late-week spot move.
+    def _refresh_commodity_commentary_daily():
+        try:
+            from backend import commodity_commentary
+            commodity_commentary.refresh_all(force=False)
+        except Exception as e:
+            logger.error(f"Daily commentary refresh failed: {e}")
+
+    scheduler.add_job(
+        func=_refresh_commodity_commentary_daily,
+        trigger='cron',
+        hour=8, minute=15,
+        id='refresh_commodity_commentary',
+        replace_existing=True,
+        max_instances=1,
+    )
+    logger.info("Commodity commentary daily refresh scheduled (08:15 UTC).")
 
     # Job 5: GDP nowcast refresh every 6 hours
     # Use the dynamic resolver — Config.FRED_API_KEY is frozen at import
