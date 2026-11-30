@@ -1,0 +1,54 @@
+name: Deploy to Fly.io
+
+# Deploys main to Fly on every push, and after each scheduled data
+# refresh. The refresh workflows push with GITHUB_TOKEN, and those pushes
+# don't trigger `on: push` workflows, hence the workflow_run trigger.
+#
+# Off until setup is finished: set repo variable FLY_DEPLOY_ENABLED=true
+# and secret FLY_API_TOKEN (see docs/deploy-fly.md).
+
+on:
+  push:
+    branches: [main]
+  workflow_run:
+    workflows: ["Refresh cache", "Refresh tariff rate"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: fly-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      vars.FLY_DEPLOY_ENABLED == 'true' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      # A refresh run that found nothing new commits nothing; don't
+      # restart the app for it.
+      - name: Skip if the refresh run committed nothing
+        if: github.event_name == 'workflow_run'
+        run: |
+          started=$(date -d "${{ github.event.workflow_run.run_started_at }}" +%s)
+          head=$(git log -1 --format=%ct)
+          if [ "$head" -lt "$started" ]; then
+            echo "No new commit since the refresh run started; skipping deploy."
+            echo "SKIP_DEPLOY=true" >> "$GITHUB_ENV"
+          fi
+
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+        if: env.SKIP_DEPLOY != 'true'
+
+      - name: Deploy
+        if: env.SKIP_DEPLOY != 'true'
+        run: flyctl deploy --remote-only
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
