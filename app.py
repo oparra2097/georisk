@@ -109,6 +109,30 @@ def create_app():
             return jsonify({'error': 'Authentication required', 'login_url': '/auth/login'}), 401
         return redirect(url_for('auth.login', next=request.url))
 
+    # ── Slow-request log ─────────────────────────────────────────────────
+    # Prints requests slower than SLOW_REQUEST_MS (default 1000) to stdout,
+    # which Render/Fly show under Logs, e.g.
+    #   [SLOW] 2.41s GET /api/markets 200
+    # Logs the route pattern, never the real path or query string: paths
+    # carry auth tokens (/auth/verify/<token>) and ?api_key= is accepted.
+    import time as _time
+    from flask import g
+    slow_ms = int(os.environ.get('SLOW_REQUEST_MS', '1000'))
+
+    @app.before_request
+    def _start_request_timer():
+        g._request_t0 = _time.perf_counter()
+
+    @app.after_request
+    def _log_slow_request(response):
+        t0 = getattr(g, '_request_t0', None)
+        if t0 is not None:
+            elapsed = _time.perf_counter() - t0
+            if elapsed * 1000 >= slow_ms:
+                rule = request.url_rule.rule if request.url_rule else '(no route)'
+                print(f'[SLOW] {elapsed:.2f}s {request.method} {rule} {response.status_code}', flush=True)
+        return response
+
     # Inject admin_email into all templates
     @app.context_processor
     def inject_admin():

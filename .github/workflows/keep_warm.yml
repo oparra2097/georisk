@@ -22,15 +22,23 @@ concurrency:
 jobs:
   ping:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 8
     steps:
-      - name: Ping home + rate pages
+      # Also a latency probe: one line per URL in the job log,
+      #   TIMING <status> ttfb=<s> total=<s> <url>
+      # (ttfb = time to first byte, i.e. server processing time).
+      - name: Ping pages and record response times
         run: |
-          set -e
           for target in \
             https://parramacro.com/ \
             https://parramacro.com/us-rates \
-            https://parramacro.com/em-rates ; do
-            code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 60 "$target" || echo "000")
-            echo "$target → HTTP $code"
+            https://parramacro.com/em-rates \
+            https://parramacro.com/georisk \
+            https://parramacro.com/api/markets \
+            https://parramacro.com/api/macro/vitals \
+            https://parramacro.com/api/releases/us ; do
+            out=$(curl -sS -o /dev/null --max-time 60 \
+                  -w "%{http_code} ttfb=%{time_starttransfer} total=%{time_total}" \
+                  "$target" 2>/dev/null) || out="000 ttfb=- total=timeout"
+            echo "TIMING $out $target"
           done
