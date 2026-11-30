@@ -1473,8 +1473,17 @@
 
         // ── Helper: parse year from label ──
         function labelYear(l) {
-            if (l.includes(' Q')) return parseInt(l.split(' Q')[0]);
-            if (l.includes("'")) return 2000 + parseInt(l.split("'")[1]);
+            if (!l) return data.forecast_year || new Date().getFullYear();
+            const bare = String(l).replace('*', '').trim();
+            const parts = bare.split(/\s+/);
+            if (parts.length === 2) {
+                // "2026 Q3" (historical) → year is parts[0]
+                if (/^\d{4}$/.test(parts[0])) return parseInt(parts[0], 10);
+                // "Q3 2027" (forecast) → year is parts[1]
+                if (/^\d{4}$/.test(parts[1])) return parseInt(parts[1], 10);
+            }
+            // Legacy "Q3'27" fallback
+            if (bare.includes("'")) return 2000 + parseInt(bare.split("'")[1], 10);
             return data.forecast_year || new Date().getFullYear();
         }
 
@@ -1575,9 +1584,8 @@
             });
         }
 
-        // Summary not used
-        const summary = document.getElementById('panel-summary');
-        if (summary) summary.innerHTML = '';
+        // ── Hero KPI strip + per-commodity spot card grid ──
+        renderForecastHeroCards(groupName, group, data, scenario);
 
         // ── Chart ──
         PD.destroyChart('main');
@@ -1653,47 +1661,47 @@
             },
         }));
 
-        // ── Table: always show yearly averages ──
+        // ── Table: quarterly forecast values per commodity ──
+        // Columns: Commodity · Unit · Spot · Q+1..Q+4 · FY current · FY next.
+        // Addresses the UX ask to clearly show forecast quarters (not a
+        // yearly-average rollup) and to make the forecast year explicit.
         const thead = document.getElementById('panel-thead');
         const tbody = document.getElementById('panel-tbody');
         if (thead && tbody) {
-            const yearMap = {};
-            allQLabels.forEach(l => {
-                const yr = labelYear(l);
-                if (!yearMap[yr]) yearMap[yr] = {};
-                Object.entries(commodities).forEach(([name]) => {
-                    if (!yearMap[yr][name]) yearMap[yr][name] = [];
-                    // Use the first scenario's data for table
-                    const scMap = commodityScenMaps[name][scenariosToShow[0]];
-                    const v = scMap[l];
-                    if (v != null) yearMap[yr][name].push(v);
-                });
-            });
+            const activeScenarioLocal = isAllScenarios ? scenariosToShow[0] : scenario;
+            const forecastOnlyLabels = forecastLabels.filter((_, i) => labelTypes[i] === 'forecast');
+            const currentYear = data.forecast_year || new Date().getFullYear();
+            const nextYear = currentYear + 1;
 
-            const sortedYears = Object.keys(yearMap).map(Number).sort();
-            const forecastYear = data.forecast_year || new Date().getFullYear();
-
-            let hdr = '<tr><th>Commodity</th><th>Unit</th>';
-            sortedYears.forEach(yr => {
-                const cls = yr >= forecastYear ? ' class="col-forecast"' : '';
-                hdr += '<th' + cls + '>' + yr + '</th>';
+            let hdr = '<tr>'
+                + '<th rowspan="2">Commodity</th>'
+                + '<th rowspan="2">Unit</th>'
+                + '<th rowspan="2" class="tright">Spot</th>'
+                + '<th colspan="' + forecastOnlyLabels.length + '" class="tcenter col-forecast">Quarterly forecast (' + escapeHtml(activeScenarioLocal) + ')</th>'
+                + '<th rowspan="2" class="tright">FY ' + currentYear + '</th>'
+                + '<th rowspan="2" class="tright col-forecast">FY ' + nextYear + '</th>'
+                + '</tr><tr>';
+            forecastOnlyLabels.forEach(l => {
+                hdr += '<th class="tright col-forecast">' + escapeHtml(l) + '</th>';
             });
             hdr += '</tr>';
             thead.innerHTML = hdr;
 
             let rows = '';
+            const DASH = '—';
             Object.entries(commodities).forEach(([name, info]) => {
-                rows += '<tr><td>' + name + '</td><td>' + (info.unit || '') + '</td>';
-                sortedYears.forEach(yr => {
-                    const vals = (yearMap[yr] || {})[name] || [];
-                    const cls = yr >= forecastYear ? ' class="col-forecast"' : '';
-                    if (vals.length > 0) {
-                        const avg = vals.reduce((s, v) => s + v, 0) / vals.length;
-                        rows += '<td' + cls + '>' + avg.toFixed(2) + '</td>';
-                    } else {
-                        rows += '<td' + cls + '>\u2014</td>';
-                    }
+                const scenDataLocal = (info.scenarios || {})[activeScenarioLocal] || {};
+                const spot = info.latest_close;
+                rows += '<tr>'
+                    + '<td>' + escapeHtml(name) + '</td>'
+                    + '<td class="tmuted">' + escapeHtml(info.unit || '') + '</td>'
+                    + '<td class="tright">' + (spot != null ? spot.toFixed(2) : DASH) + '</td>';
+                forecastOnlyLabels.forEach(l => {
+                    const v = scenDataLocal[l];
+                    rows += '<td class="tright col-forecast">' + (v != null ? v.toFixed(2) : DASH) + '</td>';
                 });
+                rows += '<td class="tright">' + (scenDataLocal.FY != null ? scenDataLocal.FY.toFixed(2) : DASH) + '</td>';
+                rows += '<td class="tright col-forecast">' + (scenDataLocal.FY2 != null ? scenDataLocal.FY2.toFixed(2) : DASH) + '</td>';
                 rows += '</tr>';
             });
             tbody.innerHTML = rows;
@@ -1728,6 +1736,419 @@
         // Hide history section (unified into main chart)
         const histSection = document.getElementById('panel-history-section');
         if (histSection) histSection.style.display = 'none';
+    }
+
+    // Convert a forecast/history label to the consensus key "Q4_2026" used in
+    // data/consensus.yaml. Accepts either "2026 Q4" (historical format) or
+    // "Q4 2026" (forecast label format).
+    function labelToConsensusKey(label) {
+        if (!label) return null;
+        const parts = String(label).replace('*', '').trim().split(/\s+/);
+        if (parts.length !== 2) return null;
+        if (parts[0].startsWith('Q') && /^\d{4}$/.test(parts[1])) {
+            return parts[0] + '_' + parts[1];       // "Q4 2026" → "Q4_2026"
+        }
+        if (parts[1].startsWith('Q') && /^\d{4}$/.test(parts[0])) {
+            return parts[1] + '_' + parts[0];       // "2026 Q4" → "Q4_2026"
+        }
+        return null;
+    }
+
+    // Build a {quarterLabel: medianForecast} map across all consensus banks
+    // for one commodity. Returns the median across banks for each forecast
+    // quarter the frontend displays.
+    function consensusMedianByLabel(consensusList, forecastLabels) {
+        const result = {};
+        if (!Array.isArray(consensusList) || consensusList.length === 0) return result;
+        forecastLabels.forEach(label => {
+            const key = labelToConsensusKey(label);
+            if (!key) return;
+            const values = [];
+            consensusList.forEach(entry => {
+                const q = (entry && entry.quarters) || {};
+                const v = q[key];
+                if (typeof v === 'number' && Number.isFinite(v)) values.push(v);
+            });
+            if (values.length > 0) {
+                values.sort((a, b) => a - b);
+                const mid = Math.floor(values.length / 2);
+                result[label] = values.length % 2 === 1
+                    ? values[mid]
+                    : (values[mid - 1] + values[mid]) / 2;
+            }
+        });
+        return result;
+    }
+
+    // Draw a tiny sparkline from an array of points onto a canvas; dashed
+    // segment for the forecast portion.
+    function renderMiniSparkline(canvas, points, color, forecastStartIdx) {
+        if (!canvas || !Array.isArray(points) || points.length === 0) return;
+        const ctx = canvas.getContext('2d');
+        const W = canvas.width;
+        const H = canvas.height;
+        ctx.clearRect(0, 0, W, H);
+
+        const vals = points.filter(p => p != null && Number.isFinite(p));
+        if (vals.length < 2) return;
+        const min = Math.min.apply(null, vals);
+        const max = Math.max.apply(null, vals);
+        const span = Math.max(max - min, 1e-6);
+
+        const n = points.length;
+        const pad = 2;
+        const innerW = W - pad * 2;
+        const innerH = H - pad * 2;
+
+        function x(i) { return pad + (i * innerW) / Math.max(1, n - 1); }
+        function y(v) { return pad + innerH - ((v - min) / span) * innerH; }
+
+        // Area fill (forecast portion only)
+        ctx.globalAlpha = 0.15;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        let moved = false;
+        for (let i = 0; i < n; i++) {
+            const v = points[i];
+            if (v == null) continue;
+            if (!moved) { ctx.moveTo(x(i), y(v)); moved = true; }
+            else ctx.lineTo(x(i), y(v));
+        }
+        ctx.lineTo(x(n - 1), H - pad);
+        ctx.lineTo(x(0), H - pad);
+        ctx.closePath();
+        ctx.fill();
+        ctx.globalAlpha = 1;
+
+        // Lines: solid for history, dashed for forecast
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.5;
+        ctx.lineJoin = 'round';
+
+        // Solid portion
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        moved = false;
+        for (let i = 0; i < Math.min(n, forecastStartIdx + 1); i++) {
+            const v = points[i];
+            if (v == null) continue;
+            if (!moved) { ctx.moveTo(x(i), y(v)); moved = true; }
+            else ctx.lineTo(x(i), y(v));
+        }
+        ctx.stroke();
+
+        // Dashed portion
+        ctx.setLineDash([3, 2]);
+        ctx.beginPath();
+        moved = false;
+        for (let i = Math.max(0, forecastStartIdx); i < n; i++) {
+            const v = points[i];
+            if (v == null) continue;
+            if (!moved) { ctx.moveTo(x(i), y(v)); moved = true; }
+            else ctx.lineTo(x(i), y(v));
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Dot at the last historical point
+        if (forecastStartIdx > 0 && points[forecastStartIdx - 1] != null) {
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.arc(x(forecastStartIdx - 1), y(points[forecastStartIdx - 1]), 2, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+
+    // Render hero KPI strip + per-commodity spot card grid above the group
+    // chart. Mounts into #panel-summary.
+    function renderForecastHeroCards(groupName, group, data, scenario) {
+        const summary = document.getElementById('panel-summary');
+        if (!summary) return;
+
+        const commodities = group.commodities || {};
+        const groupColors = group.colors || {};
+        const scenarioOrder = group.scenario_order || [];
+        const baseScenario = scenarioOrder.find(sc => sc === 'Base Case' || sc === 'Base')
+            || scenarioOrder[1] || scenarioOrder[0];
+        const activeScenario = scenario && scenario !== 'All'
+            ? scenario
+            : baseScenario;
+
+        const timeCtx = data.time_context || {};
+        const forecastLabels = timeCtx.labels || [];
+        const labelTypes = timeCtx.label_types || [];
+        // Future-quarter labels (what we'd call Q+1..Q+N).
+        const horizonLabels = forecastLabels.filter((_, i) => labelTypes[i] === 'forecast');
+        const firstHorizon = horizonLabels[0];
+
+        const meta = data.meta || {};
+        const sourceCounts = meta.forecast_sources || {};
+        const modelCount = sourceCounts.model || 0;
+        const hardcodedCount = sourceCounts.hardcoded || 0;
+        const totalCount = modelCount + hardcodedCount;
+
+        // Collect per-commodity deltas vs consensus for the first horizon
+        const perCommodityDeltas = [];
+        Object.entries(commodities).forEach(([name, info]) => {
+            const scenData = (info.scenarios || {})[activeScenario] || {};
+            const ours = firstHorizon ? scenData[firstHorizon] : null;
+            const medianMap = consensusMedianByLabel(info.consensus || [], horizonLabels);
+            const theirs = firstHorizon ? medianMap[firstHorizon] : null;
+            if (ours != null && theirs != null) {
+                perCommodityDeltas.push({
+                    name,
+                    ours,
+                    theirs,
+                    deltaPct: ((ours - theirs) / Math.abs(theirs)) * 100,
+                });
+            }
+        });
+
+        let avgDeltaPct = null;
+        if (perCommodityDeltas.length > 0) {
+            avgDeltaPct = perCommodityDeltas.reduce((s, d) => s + d.deltaPct, 0) / perCommodityDeltas.length;
+        }
+
+        // Latest spot refresh — prefer meta.last_updated.
+        let refreshedShort = '';
+        if (meta.last_updated) {
+            try {
+                const d = new Date(meta.last_updated);
+                refreshedShort = d.toISOString().slice(5, 10).replace('-', '/');
+            } catch (_) { refreshedShort = meta.last_updated.slice(5, 10); }
+        }
+
+        // ── Build KPI strip ──
+        const kpiTiles = [];
+        kpiTiles.push({
+            label: 'Commodities',
+            value: String(Object.keys(commodities).length),
+            sub: totalCount > 0 ? modelCount + ' modelled' : '',
+        });
+        kpiTiles.push({
+            label: 'Active scenario',
+            value: activeScenario || '—',
+            sub: group.scenario_weights && group.scenario_weights[activeScenario]
+                ? (group.scenario_weights[activeScenario] * 100).toFixed(0) + '% weight'
+                : '',
+        });
+        if (firstHorizon) {
+            kpiTiles.push({
+                label: 'Horizon',
+                value: firstHorizon.replace(' Q', ' Q') + ' → ' + (horizonLabels[horizonLabels.length - 1] || ''),
+                sub: horizonLabels.length + '-quarter rolling',
+            });
+        }
+        if (avgDeltaPct != null) {
+            const deltaSign = avgDeltaPct >= 0 ? '+' : '';
+            const deltaClass = Math.abs(avgDeltaPct) < 2 ? 'delta-neutral'
+                : (avgDeltaPct > 0 ? 'delta-up' : 'delta-down');
+            kpiTiles.push({
+                label: 'Avg Δ vs consensus (' + (firstHorizon || '') + ')',
+                value: deltaSign + avgDeltaPct.toFixed(1) + '%',
+                sub: perCommodityDeltas.length + ' with consensus',
+                valueClass: deltaClass,
+            });
+        } else if (refreshedShort) {
+            kpiTiles.push({
+                label: 'Last refresh',
+                value: refreshedShort,
+                sub: 'daily 24h cache',
+            });
+        }
+
+        let kpiHtml = '<div class="forecast-kpi-strip">';
+        kpiTiles.forEach(t => {
+            kpiHtml += '<div class="forecast-kpi-tile">'
+                + '<div class="forecast-kpi-label">' + escapeHtml(t.label) + '</div>'
+                + '<div class="forecast-kpi-value ' + (t.valueClass || '') + '">' + escapeHtml(t.value) + '</div>'
+                + (t.sub ? '<div class="forecast-kpi-sub">' + escapeHtml(t.sub) + '</div>' : '')
+                + '</div>';
+        });
+        kpiHtml += '</div>';
+
+        // ── Build spot card grid ──
+        let cardsHtml = '<div class="forecast-spot-grid">';
+        Object.entries(commodities).forEach(([name, info]) => {
+            const color = groupColors[name] || Theme.c('accent');
+            const spot = info.latest_close;
+            const unit = info.unit || '';
+            const scenData = (info.scenarios || {})[activeScenario] || {};
+
+            // Build spark points: last 4 historical quarters + 4 forecast horizons
+            const hist = (info.historical || []).slice(-4);
+            const sparkPoints = hist.map(h => h.avg_price);
+            const forecastStartIdx = sparkPoints.length;
+            horizonLabels.forEach(l => {
+                const v = scenData[l];
+                sparkPoints.push(typeof v === 'number' ? v : null);
+            });
+
+            // Compute Q+1 forecast and delta vs consensus
+            const ours = firstHorizon ? scenData[firstHorizon] : null;
+            const medianMap = consensusMedianByLabel(info.consensus || [], horizonLabels);
+            const theirs = firstHorizon ? medianMap[firstHorizon] : null;
+
+            let badgeHtml = '';
+            if (ours != null && theirs != null) {
+                const deltaPct = ((ours - theirs) / Math.abs(theirs)) * 100;
+                const sign = deltaPct >= 0 ? '+' : '';
+                const cls = Math.abs(deltaPct) < 2 ? 'delta-neutral'
+                    : (deltaPct > 0 ? 'delta-up' : 'delta-down');
+                badgeHtml = '<div class="spot-card-badge ' + cls + '" title="Us vs consensus median at ' + escapeHtml(firstHorizon) + '">'
+                    + sign + deltaPct.toFixed(1) + '% vs Street'
+                    + '</div>';
+            } else if (info.consensus && info.consensus.length === 0) {
+                badgeHtml = '<div class="spot-card-badge delta-missing">No consensus</div>';
+            }
+
+            const subviewId = ds_subview_id(name);
+            const groupId = state.datasetId || '';
+            const linkAttr = groupId
+                ? ' data-forecast-link="' + escapeHtml(groupId) + '|' + escapeHtml(subviewId) + '"'
+                : '';
+
+            const forecastStr = ours != null ? ours.toFixed(2) : '—';
+            const horizonStr = firstHorizon || '';
+
+            cardsHtml += '<div class="forecast-spot-card"' + linkAttr + ' role="button" tabindex="0">'
+                + '<div class="spot-card-header">'
+                +   '<div class="spot-card-name">'
+                +     '<span class="spot-card-swatch" style="background:' + color + '"></span>'
+                +     escapeHtml(name)
+                +   '</div>'
+                +   badgeHtml
+                + '</div>'
+                + '<div class="spot-card-price">'
+                +   '<span class="spot-card-price-val">' + (spot != null ? spot.toFixed(2) : '—') + '</span>'
+                +   '<span class="spot-card-price-unit">' + escapeHtml(unit) + '</span>'
+                + '</div>'
+                + '<canvas class="spot-card-spark" width="200" height="40" data-spark="' + escapeHtml(name) + '"></canvas>'
+                + '<div class="spot-card-forecast">'
+                +   '<span class="spot-card-forecast-label">' + escapeHtml(horizonStr) + ' ' + escapeHtml(activeScenario) + '</span>'
+                +   '<span class="spot-card-forecast-val">' + forecastStr + '</span>'
+                + '</div>'
+                + '</div>';
+        });
+        cardsHtml += '</div>';
+
+        // ── "Us vs Street" divergence table ──
+        // For each commodity, show our forecast (active scenario) vs consensus
+        // median across all horizon labels. Only commodities with at least
+        // one consensus entry are included.
+        let vsStreetHtml = '';
+        const commodityRows = Object.entries(commodities).map(([name, info]) => {
+            const scenData = (info.scenarios || {})[activeScenario] || {};
+            const medianMap = consensusMedianByLabel(info.consensus || [], horizonLabels);
+            const nBanks = (info.consensus || []).length;
+            if (nBanks === 0 || Object.keys(medianMap).length === 0) return null;
+            return { name, info, scenData, medianMap, nBanks };
+        }).filter(Boolean);
+
+        if (commodityRows.length > 0) {
+            vsStreetHtml = '<div class="forecast-vs-street">'
+                + '<div class="forecast-vs-street-header">'
+                +   '<h3 class="forecast-vs-street-title">Us vs Street</h3>'
+                +   '<span class="forecast-vs-street-sub">' + escapeHtml(activeScenario) + ' forecast vs median of ' + commodityRows.length + ' banks per commodity</span>'
+                + '</div>'
+                + '<div class="forecast-vs-street-table-wrap">'
+                + '<table class="forecast-vs-street-table"><thead><tr>'
+                +   '<th>Commodity</th>'
+                +   '<th>Unit</th>'
+                +   '<th class="tcenter">Banks</th>';
+            horizonLabels.forEach(l => {
+                vsStreetHtml += '<th colspan="3" class="tcenter">' + escapeHtml(l) + '</th>';
+            });
+            vsStreetHtml += '</tr><tr class="forecast-vs-street-subheader">'
+                +   '<th></th><th></th><th></th>';
+            horizonLabels.forEach(() => {
+                vsStreetHtml += '<th class="tright">Us</th><th class="tright">Street</th><th class="tright">Δ%</th>';
+            });
+            vsStreetHtml += '</tr></thead><tbody>';
+            commodityRows.forEach(({ name, info, scenData, medianMap, nBanks }) => {
+                vsStreetHtml += '<tr>'
+                    + '<td><span class="spot-card-swatch" style="background:' + (groupColors[name] || Theme.c('accent')) + '"></span>' + escapeHtml(name) + '</td>'
+                    + '<td class="tmuted">' + escapeHtml(info.unit || '') + '</td>'
+                    + '<td class="tcenter tmuted">' + nBanks + '</td>';
+                horizonLabels.forEach(l => {
+                    const ours = scenData[l];
+                    const theirs = medianMap[l];
+                    if (ours != null && theirs != null) {
+                        const pct = ((ours - theirs) / Math.abs(theirs)) * 100;
+                        const cls = Math.abs(pct) < 2 ? 'delta-neutral'
+                            : (pct > 0 ? 'delta-up' : 'delta-down');
+                        const sign = pct >= 0 ? '+' : '';
+                        vsStreetHtml += '<td class="tright">' + ours.toFixed(2) + '</td>'
+                            + '<td class="tright">' + theirs.toFixed(2) + '</td>'
+                            + '<td class="tright vs-street-delta ' + cls + '">' + sign + pct.toFixed(1) + '%</td>';
+                    } else {
+                        vsStreetHtml += '<td class="tright">' + (ours != null ? ours.toFixed(2) : '—') + '</td>'
+                            + '<td class="tright tmuted">' + (theirs != null ? theirs.toFixed(2) : '—') + '</td>'
+                            + '<td class="tright tmuted">—</td>';
+                    }
+                });
+                vsStreetHtml += '</tr>';
+            });
+            vsStreetHtml += '</tbody></table></div></div>';
+        }
+
+        summary.innerHTML = kpiHtml + cardsHtml + vsStreetHtml;
+
+        // Render sparklines after mount (canvas elements exist now)
+        Object.entries(commodities).forEach(([name, info]) => {
+            const canvas = summary.querySelector('canvas[data-spark="' + CSS.escape(name) + '"]');
+            if (!canvas) return;
+            const color = groupColors[name] || Theme.c('accent');
+            const scenData = (info.scenarios || {})[activeScenario] || {};
+            const hist = (info.historical || []).slice(-4);
+            const points = hist.map(h => h.avg_price);
+            const forecastStartIdx = points.length;
+            horizonLabels.forEach(l => {
+                const v = scenData[l];
+                points.push(typeof v === 'number' ? v : null);
+            });
+            renderMiniSparkline(canvas, points, color, forecastStartIdx);
+        });
+
+        // Click handler — jump to single-commodity subview
+        summary.querySelectorAll('.forecast-spot-card').forEach(card => {
+            const link = card.getAttribute('data-forecast-link');
+            if (!link) return;
+            const [groupId, subview] = link.split('|');
+            const activate = () => {
+                if (typeof window.PD !== 'undefined' && typeof window.PD.activateDataset === 'function') {
+                    window.PD.activateDataset(groupId, subview);
+                } else {
+                    state.subview = subview;
+                    // Fallback: full re-render by clicking the tab if present.
+                    const tab = document.querySelector('.dataset-tab[data-subview="' + CSS.escape(subview) + '"]');
+                    if (tab) tab.click();
+                }
+            };
+            card.addEventListener('click', activate);
+            card.addEventListener('keydown', e => {
+                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activate(); }
+            });
+        });
+    }
+
+    // Minimal HTML escape for user-safe text injection.
+    function escapeHtml(s) {
+        return String(s == null ? '' : s)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    // Derive a tab/subview id from a commodity name — matches the id scheme
+    // used in data-catalog for forecast subviews.
+    function ds_subview_id(commodityName) {
+        return String(commodityName)
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-+|-+$/g, '');
     }
 
     function renderForecastCommodity(ds, data, commodityName) {
@@ -1801,6 +2222,81 @@
             });
         }
 
+        // ── Fan chart band: filled area between extreme scenarios ──
+        // For Oil & Gas (directional: Base/Severe/Worst) fill between Base
+        // and Worst. For Agri/Metals (symmetric Bear/Base/Bull) fill between
+        // Bear and Bull. Rendered as two near-invisible lines with the upper
+        // one filling to the lower one.
+        const scenarioKeys = scenarioOrder.filter(sc => scenarios[sc] && sc !== 'Actual');
+        let lowBandScenario = null, highBandScenario = null;
+        if (scenarioKeys.length >= 2) {
+            // Compute mean of each scenario's forecast values to find the
+            // lowest / highest envelope — robust to naming conventions.
+            const scenMeans = scenarioKeys.map(sc => {
+                const vals = forecastLabels
+                    .map(l => scenarios[sc][l])
+                    .filter(v => typeof v === 'number' && Number.isFinite(v));
+                const m = vals.length ? vals.reduce((s, v) => s + v, 0) / vals.length : null;
+                return { sc, m };
+            }).filter(x => x.m != null);
+            if (scenMeans.length >= 2) {
+                scenMeans.sort((a, b) => a.m - b.m);
+                lowBandScenario = scenMeans[0].sc;
+                highBandScenario = scenMeans[scenMeans.length - 1].sc;
+            }
+        }
+
+        if (lowBandScenario && highBandScenario && lowBandScenario !== highBandScenario) {
+            const bandColor = Theme.c('accent') || '#60a5fa';
+            const lowData = allLabels.map((l, i) => {
+                if (i < forecastStartIdx) {
+                    return i === forecastStartIdx - 1 && histMap[l] != null ? histMap[l] : null;
+                }
+                const fl = forecastLabels[i - forecastStartIdx];
+                const v = scenarios[lowBandScenario][fl];
+                return typeof v === 'number' ? v : null;
+            });
+            const highData = allLabels.map((l, i) => {
+                if (i < forecastStartIdx) {
+                    return i === forecastStartIdx - 1 && histMap[l] != null ? histMap[l] : null;
+                }
+                const fl = forecastLabels[i - forecastStartIdx];
+                const v = scenarios[highBandScenario][fl];
+                return typeof v === 'number' ? v : null;
+            });
+
+            // Lower boundary — invisible line, no fill
+            datasets.push({
+                label: lowBandScenario + ' (band low)',
+                data: lowData,
+                borderColor: 'rgba(0,0,0,0)',
+                backgroundColor: 'rgba(0,0,0,0)',
+                borderWidth: 0,
+                pointRadius: 0,
+                pointHitRadius: 0,
+                tension: 0.3,
+                spanGaps: true,
+                fill: false,
+                order: 10,
+                _bandBoundary: true,
+            });
+            // Upper boundary — invisible line filled to previous dataset
+            datasets.push({
+                label: 'Scenario band',
+                data: highData,
+                borderColor: 'rgba(0,0,0,0)',
+                backgroundColor: bandColor + '22',
+                borderWidth: 0,
+                pointRadius: 0,
+                pointHitRadius: 0,
+                tension: 0.3,
+                spanGaps: true,
+                fill: '-1',
+                order: 9,
+                _bandBoundary: true,
+            });
+        }
+
         // Scenario lines (covering the forecast portion, connecting from last historical point)
         scenarioOrder
             .filter(sc => scenarios[sc] && sc !== 'Actual')
@@ -1834,6 +2330,81 @@
                 });
             });
 
+        // ── Consensus overlay: median line + per-bank dots ──
+        const consensus = Array.isArray(info.consensus) ? info.consensus : [];
+        const horizonLabels = forecastLabels.filter((_, i) => labelTypes[i] === 'forecast');
+        if (consensus.length > 0 && horizonLabels.length > 0) {
+            // Per-horizon {bankSource: price} and median series
+            const medianMap = consensusMedianByLabel(consensus, horizonLabels);
+            const hasMedian = Object.keys(medianMap).length > 0;
+
+            if (hasMedian) {
+                // Median line across horizon labels (null elsewhere)
+                const medianData = allLabels.map((l, i) => {
+                    if (i < forecastStartIdx) return null;
+                    const fl = forecastLabels[i - forecastStartIdx];
+                    const v = medianMap[fl];
+                    return typeof v === 'number' ? v : null;
+                });
+                datasets.push({
+                    label: 'Consensus median',
+                    data: medianData,
+                    borderColor: Theme.c('ink-2') || '#cbd5e1',
+                    backgroundColor: 'transparent',
+                    borderWidth: 2,
+                    borderDash: [2, 2],
+                    pointRadius: 3,
+                    pointHitRadius: 8,
+                    pointStyle: 'rectRot',
+                    pointBackgroundColor: Theme.c('ink-2') || '#cbd5e1',
+                    pointBorderColor: Theme.c('ink-2') || '#cbd5e1',
+                    fill: false,
+                    tension: 0,
+                    spanGaps: true,
+                    order: 5,
+                });
+
+                // Per-bank scatter: one dataset per bank; dots only.
+                // Keep the consensus list small (< ~12 banks) so legend doesn't
+                // explode — colour-cycle through COLORS when more.
+                const bankPalette = ['#64748b', '#94a3b8', '#78716c', '#a78bfa', '#38bdf8',
+                                     '#fb7185', '#facc15', '#4ade80', '#fb923c', '#e879f9'];
+                consensus.forEach((entry, bi) => {
+                    const src = entry && entry.source ? entry.source : 'Bank';
+                    const dotColor = bankPalette[bi % bankPalette.length];
+                    const dotData = allLabels.map((l, i) => {
+                        if (i < forecastStartIdx) return null;
+                        const fl = forecastLabels[i - forecastStartIdx];
+                        const key = labelToConsensusKey(fl);
+                        const v = entry.quarters && key ? entry.quarters[key] : null;
+                        return typeof v === 'number' && Number.isFinite(v) ? v : null;
+                    });
+                    const hasPoint = dotData.some(v => v != null);
+                    if (!hasPoint) return;
+                    datasets.push({
+                        label: src,
+                        data: dotData,
+                        borderColor: 'rgba(0,0,0,0)',
+                        backgroundColor: dotColor,
+                        borderWidth: 0,
+                        pointRadius: 4,
+                        pointHoverRadius: 6,
+                        pointHitRadius: 8,
+                        pointStyle: 'circle',
+                        pointBackgroundColor: dotColor,
+                        pointBorderColor: Theme.c('surface-2') || '#1f2937',
+                        pointBorderWidth: 1,
+                        showLine: false,
+                        fill: false,
+                        tension: 0,
+                        spanGaps: true,
+                        _consensusBank: true,
+                        order: 3,
+                    });
+                });
+            }
+        }
+
         const unit = info.unit || '';
 
         PD.setChart('main', new Chart(ctx, {
@@ -1846,7 +2417,14 @@
                 plugins: {
                     legend: {
                         position: 'top',
-                        labels: { color: Theme.c('ink-3'), font: { size: 11 }, boxWidth: 12, padding: 10, usePointStyle: true, pointStyle: 'line' }
+                        labels: {
+                            color: Theme.c('ink-3'), font: { size: 11 }, boxWidth: 12, padding: 10,
+                            usePointStyle: true, pointStyle: 'line',
+                            filter: (legendItem, chartData) => {
+                                const ds = chartData.datasets[legendItem.datasetIndex];
+                                return !ds._bandBoundary && !ds._consensusBank;
+                            },
+                        }
                     },
                     tooltip: {
                         backgroundColor: Theme.c('surface-2', 0.96),
@@ -1855,6 +2433,7 @@
                         borderColor: Theme.c('ink', 0.1),
                         borderWidth: 1,
                         bodyFont: { size: 12 },
+                        filter: (tooltipItem) => !tooltipItem.dataset._bandBoundary,
                         callbacks: {
                             label: (tooltipCtx) => {
                                 const val = tooltipCtx.parsed.y;

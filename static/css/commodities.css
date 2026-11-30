@@ -116,6 +116,456 @@
   font-weight: 400;
 }
 
+/* Mini chart (SVG) — historical line + per-scenario forecast trajectories */
+.co-mini-chart {
+  position: relative;
+  width: 100%;
+  height: 100px;
+  margin: 2px 0 4px;
+}
+.co-mini-chart svg { display: block; overflow: visible; }
+
+.co-mini-histline {
+  stroke: var(--co-text-dim, #94a3b8);
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.co-mini-histarea {
+  fill: var(--co-text-dim, #94a3b8);
+  opacity: 0.12;
+}
+.co-mini-fcshade {
+  fill: var(--co-accent, #3b82f6);
+  opacity: 0.04;
+}
+.co-mini-separator {
+  stroke: var(--co-border, rgba(255,255,255,0.1));
+  stroke-width: 1;
+  stroke-dasharray: 2,3;
+}
+.co-mini-scen-base { stroke: var(--co-accent, #3b82f6); }
+.co-mini-scen-bull { stroke: var(--co-good, #10b981); }
+.co-mini-scen-bear { stroke: var(--co-bad, #ef4444); }
+
+.co-mini-tick {
+  font-size: 9px;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  fill: var(--co-text-mute);
+}
+.co-mini-ylabel {
+  font-size: 9px;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  fill: var(--co-text-mute);
+}
+.co-mini-endlabel {
+  font-size: 9px;
+  font-weight: 700;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+}
+.co-mini-chart-empty {
+  height: 100px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: var(--co-text-mute);
+  background: color-mix(in srgb, var(--co-text) 3%, transparent);
+  border-radius: 6px;
+}
+
+/* Per-card chart toolbar (expand / csv / png) */
+.co-chart-wrap {
+  position: relative;
+}
+.co-chart-tools {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity .12s ease;
+}
+.co-card:hover .co-chart-tools,
+.co-card:focus-within .co-chart-tools {
+  opacity: 1;
+}
+.co-chart-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  background: color-mix(in srgb, var(--co-text) 4%, transparent);
+  color: var(--co-text-dim);
+  border: 1px solid var(--co-border);
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background .1s, color .1s, border-color .1s;
+}
+.co-chart-tool:hover,
+.co-chart-tool:focus-visible {
+  background: var(--co-accent);
+  color: var(--ink-strong, #fff);
+  border-color: var(--co-accent);
+  outline: none;
+}
+
+/* Enlarged-chart modal */
+body.co-modal-open {
+  overflow: hidden;
+}
+.co-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(0, 0, 0, 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.co-modal-overlay[hidden] {
+  display: none;
+}
+.co-modal {
+  width: min(900px, 100%);
+  max-height: calc(100vh - 48px);
+  background: var(--co-surface);
+  border: 1px solid var(--co-border);
+  border-radius: 12px;
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+}
+.co-modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+}
+.co-modal-title {
+  font-size: 20px;
+  font-weight: 700;
+  margin: 0;
+  color: var(--co-text);
+  letter-spacing: -0.01em;
+}
+.co-modal-title .commodity-spot {
+  font-size: 13px;
+  color: var(--co-text-dim);
+  font-weight: 600;
+  margin-left: 6px;
+}
+.co-modal-sub {
+  font-size: 12px;
+  color: var(--co-text-mute);
+  margin: 2px 0 0;
+}
+.co-modal-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.co-modal-action {
+  padding: 6px 12px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  background: color-mix(in srgb, var(--co-text) 4%, transparent);
+  color: var(--co-text-dim);
+  border: 1px solid var(--co-border);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background .1s, color .1s, border-color .1s;
+}
+.co-modal-action:hover,
+.co-modal-action:focus-visible {
+  background: var(--co-accent);
+  color: var(--ink-strong, #fff);
+  border-color: var(--co-accent);
+  outline: none;
+}
+.co-modal-close {
+  background: transparent;
+  border: 0;
+  color: var(--co-text-mute);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+.co-modal-close:hover {
+  color: var(--co-text);
+  background: color-mix(in srgb, var(--co-text) 6%, transparent);
+}
+.co-modal-body {
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.co-modal-chart {
+  width: 100%;
+  height: 300px;
+  margin-bottom: 14px;
+}
+.co-modal-chart .co-mini-chart {
+  height: 100%;
+}
+.co-modal-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  margin-top: 4px;
+}
+.co-modal-table th,
+.co-modal-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--co-border) 60%, transparent);
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--co-text);
+}
+.co-modal-table th:first-child,
+.co-modal-table td:first-child {
+  text-align: left;
+  font-weight: 600;
+}
+.co-modal-table thead th {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--co-text-mute);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--co-text) 3%, transparent);
+}
+.co-modal-table td.co-modal-scen-base { color: var(--co-accent); }
+.co-modal-table td.co-modal-scen-bull { color: var(--co-good); }
+.co-modal-table td.co-modal-scen-bear { color: var(--co-bad); }
+.co-modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  border-top: 1px solid var(--co-border);
+  padding-top: 12px;
+}
+.co-modal-footer a {
+  font-size: 12px;
+  padding: 6px 14px;
+  border-radius: 6px;
+  text-decoration: none;
+  font-weight: 600;
+  color: var(--co-accent);
+  background: color-mix(in srgb, var(--co-accent) 15%, transparent);
+  border: 1px solid color-mix(in srgb, var(--co-accent) 40%, transparent);
+}
+.co-modal-footer a:hover {
+  background: var(--co-accent);
+  color: var(--ink-strong, #fff);
+}
+
+/* ── Desk notes / AI commentary feed (Phase C) ─────────────────────── */
+.co-commentary-section {
+  margin-top: 36px;
+  padding-top: 24px;
+  border-top: 1px solid var(--co-border);
+}
+.co-commentary-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 20px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+.co-commentary-title {
+  font-size: 18px;
+  font-weight: 700;
+  margin: 0;
+  color: var(--co-text);
+  letter-spacing: -0.01em;
+}
+.co-commentary-sub {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--co-text-mute);
+  max-width: 620px;
+  line-height: 1.5;
+}
+.co-commentary-meta {
+  font-size: 11px;
+  color: var(--co-text-mute);
+  padding: 4px 10px;
+  border: 1px solid var(--co-border);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--co-text) 3%, transparent);
+  white-space: nowrap;
+}
+
+.co-commentary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 14px;
+}
+
+.co-commentary-card {
+  background: var(--co-surface);
+  border: 1px solid var(--co-border);
+  border-radius: 10px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: border-color .15s;
+}
+.co-commentary-card:hover { border-color: var(--co-accent); }
+
+.co-commentary-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+.co-commentary-card-title h3 {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--co-text);
+  margin: 0;
+  letter-spacing: -0.01em;
+}
+.co-commentary-group {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--co-text-mute);
+  font-weight: 600;
+}
+
+.co-commentary-card-flags {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.co-div-chip, .co-conf-chip {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 10px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.co-div-chip {
+  background: color-mix(in srgb, var(--co-text) 6%, transparent);
+  color: var(--co-text-mute);
+}
+.co-div-chip.div-up {
+  background: color-mix(in srgb, var(--red, #ef4444) 15%, transparent);
+  color: var(--red, #ef4444);
+}
+.co-div-chip.div-down {
+  background: color-mix(in srgb, var(--green, #10b981) 15%, transparent);
+  color: var(--green, #10b981);
+}
+.co-div-chip.div-neutral {
+  background: color-mix(in srgb, var(--co-text) 8%, transparent);
+  color: var(--co-text-mute);
+}
+.co-div-chip.div-missing {
+  background: transparent;
+  color: var(--co-text-mute);
+  opacity: 0.6;
+  font-style: italic;
+}
+
+.co-conf-chip.co-conf-high {
+  background: color-mix(in srgb, var(--co-good, #10b981) 15%, transparent);
+  color: var(--co-good, #10b981);
+}
+.co-conf-chip.co-conf-medium {
+  background: color-mix(in srgb, var(--co-accent, #3b82f6) 15%, transparent);
+  color: var(--co-accent, #3b82f6);
+}
+.co-conf-chip.co-conf-low {
+  background: color-mix(in srgb, var(--co-bad, #ef4444) 15%, transparent);
+  color: var(--co-bad, #ef4444);
+}
+
+.co-commentary-thesis {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--co-text);
+  margin: 0;
+  font-weight: 500;
+}
+
+.co-commentary-twocol {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--co-border) 60%, transparent);
+}
+
+.co-commentary-section-label {
+  display: block;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--co-text-mute);
+  margin-bottom: 4px;
+}
+.co-commentary-section-label.co-tail-label { color: var(--co-good, #10b981); }
+.co-commentary-section-label.co-risk-label { color: var(--co-bad, #ef4444); }
+
+.co-commentary-list {
+  margin: 0;
+  padding-left: 14px;
+  list-style: disc;
+}
+.co-commentary-list li {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--co-text-dim);
+  margin-bottom: 3px;
+}
+.co-commentary-list li.co-commentary-empty {
+  color: var(--co-text-mute);
+  list-style: none;
+  margin-left: -14px;
+}
+
+.co-commentary-stance {
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--co-border) 60%, transparent);
+}
+.co-commentary-stance p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--co-text);
+  font-style: italic;
+}
+
+.co-commentary-card-footer {
+  margin-top: auto;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--co-border) 60%, transparent);
+}
+.co-commentary-stamp {
+  font-size: 10px;
+  color: var(--co-text-mute);
+  letter-spacing: 0.02em;
+}
+
 /* Scenario chips */
 .co-scenarios {
   display: grid;
@@ -186,6 +636,19 @@
   background: var(--co-accent);
   color: var(--ink-strong);
   border-color: var(--co-accent);
+}
+
+/* Promote "View full forecast" so the user sees the primary CTA on the card */
+.co-links a.co-full-forecast {
+  background: color-mix(in srgb, var(--co-accent) 15%, transparent);
+  color: var(--co-accent);
+  border-color: color-mix(in srgb, var(--co-accent) 40%, transparent);
+  flex: 1;
+  text-align: center;
+}
+.co-links a.co-full-forecast:hover {
+  background: var(--co-accent);
+  color: var(--ink-strong, #fff);
 }
 
 .co-empty {

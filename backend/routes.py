@@ -540,6 +540,91 @@ def get_forecasts():
     return jsonify(data)
 
 
+@api_bp.route('/forecasts/commentary', defaults={'commodity': None})
+@api_bp.route('/forecasts/commentary/<path:commodity>')
+def get_forecast_commentary(commodity):
+    """Return AI-generated commentary for one commodity, or all commodities.
+
+    Serves whatever is currently cached under
+    ``data/cache/commodity_commentary/<slug>.json``. The scheduler regenerates
+    these daily at 08:15 UTC and on every monthly model refit; a request for
+    a commodity with no cached entry triggers a synchronous generation.
+    """
+    try:
+        from backend import commodity_commentary
+    except Exception as e:
+        return jsonify({'error': f'commentary module unavailable: {e}'}), 503
+
+    if commodity:
+        entry = commodity_commentary.get_commentary(commodity)
+        if not entry:
+            return jsonify({'error': f'No commentary available for {commodity}'}), 404
+        return jsonify(entry)
+
+    data = commodity_commentary.get_all_commentary()
+    return jsonify({
+        'commentary': data,
+        'count': len(data),
+        'has_api_key': bool(Config.ANTHROPIC_API_KEY),
+    })
+
+
+@api_bp.route('/forecasts/commentary/<path:commodity>/refresh', methods=['POST'])
+def refresh_forecast_commentary(commodity):
+    """Force-regenerate commentary for one commodity."""
+    try:
+        from backend import commodity_commentary
+    except Exception as e:
+        return jsonify({'error': f'commentary module unavailable: {e}'}), 503
+    entry = commodity_commentary.generate_commentary(commodity, force=True)
+    if not entry:
+        return jsonify({'error': f'No forecast data for {commodity}'}), 404
+    return jsonify(entry)
+
+
+@api_bp.route('/consensus', defaults={'commodity': None})
+@api_bp.route('/consensus/<path:commodity>')
+def get_consensus(commodity):
+    """Return market consensus forecasts from the consensus tracker.
+
+    Without a commodity → ``{all: {commodity_name: [...entries]}, sources,
+    count}``. With a commodity name → ``{commodity, entries}``. Entries
+    carry ``{source, as_of, published, note, unit, quarters, fy}`` per
+    the consensus_tracker schema.
+    """
+    try:
+        from backend.data_sources import consensus_tracker
+    except Exception as e:
+        return jsonify({'error': f'consensus tracker unavailable: {e}'}), 503
+
+    try:
+        all_data = consensus_tracker.get_consensus_data() or {}
+    except Exception as e:
+        return jsonify({'error': f'consensus fetch failed: {e}'}), 500
+
+    if commodity:
+        entries = all_data.get(commodity, [])
+        return jsonify({
+            'commodity': commodity,
+            'entries': entries,
+            'count': len(entries),
+            'sources': sorted({e.get('source', '') for e in entries if e.get('source')}),
+        })
+
+    total = sum(len(v) for v in all_data.values())
+    all_sources = set()
+    for entries in all_data.values():
+        for e in entries:
+            if e.get('source'):
+                all_sources.add(e['source'])
+    return jsonify({
+        'all': all_data,
+        'sources': sorted(all_sources),
+        'commodities_count': len(all_data),
+        'entries_count': total,
+    })
+
+
 # Map commodity display names → methodology markdown file names.
 _METHODOLOGY_FILES = {
     'WTI Crude':        'wti_crude.md',

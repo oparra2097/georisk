@@ -2,7 +2,7 @@
 {% block title %}Commodities — Parra Macro{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/commodities.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/commodities.css') }}?v=5">
 {% endblock %}
 
 {% block content %}
@@ -30,6 +30,20 @@
     <div class="co-empty">Loading commodity forecasts…</div>
   </div>
 
+  <!-- AI-generated commentary feed (Phase C) -->
+  <section class="co-commentary-section" id="co-commentary-section">
+    <header class="co-commentary-header">
+      <div>
+        <h2 class="co-commentary-title">Desk notes</h2>
+        <p class="co-commentary-sub">AI-generated per-commodity thesis + risks, anchored on our forecast and the Street consensus. Refreshed daily and on every monthly model refit.</p>
+      </div>
+      <div class="co-commentary-meta" id="co-commentary-meta"></div>
+    </header>
+    <div class="co-commentary-grid" id="co-commentary-grid">
+      <div class="co-empty">Loading desk notes…</div>
+    </div>
+  </section>
+
   <details class="co-methodology">
     <summary>Methodology overview</summary>
     <div class="content" id="co-methodology-content">
@@ -38,6 +52,26 @@
       caveats. Files live under <code>docs/commodities/*.md</code>.
     </div>
   </details>
+
+  <!-- Enlarged-chart modal, shared by all cards. Opens when a card's
+       "Expand" button is clicked; body gets injected per commodity. -->
+  <div class="co-modal-overlay" id="co-modal-overlay" hidden>
+    <div class="co-modal" role="dialog" aria-modal="true" aria-labelledby="co-modal-title">
+      <div class="co-modal-header">
+        <div>
+          <h2 class="co-modal-title" id="co-modal-title">Commodity</h2>
+          <p class="co-modal-sub" id="co-modal-sub"></p>
+        </div>
+        <div class="co-modal-actions">
+          <button class="co-modal-action" id="co-modal-csv" type="button" title="Download data as CSV">CSV</button>
+          <button class="co-modal-action" id="co-modal-png" type="button" title="Download chart as PNG">PNG</button>
+          <button class="co-modal-close" type="button" aria-label="Close" id="co-modal-close">&times;</button>
+        </div>
+      </div>
+      <div class="co-modal-body" id="co-modal-body"></div>
+      <div class="co-modal-footer" id="co-modal-footer"></div>
+    </div>
+  </div>
 </div>
 {% endblock %}
 
@@ -59,11 +93,116 @@
     .then((data) => {
       state.data = data;
       renderGrid();
+      loadCommentary();
     })
     .catch((err) => {
       document.getElementById('co-grid').innerHTML =
         `<div class="co-empty">Failed to load forecasts. ${err}</div>`;
     });
+
+  function loadCommentary() {
+    const grid = document.getElementById('co-commentary-grid');
+    const metaEl = document.getElementById('co-commentary-meta');
+    if (!grid) return;
+    fetch('/api/forecasts/commentary')
+      .then((r) => (r.ok ? r.json() : Promise.reject('load failed')))
+      .then((payload) => {
+        const data = payload.commentary || {};
+        const names = Object.keys(data);
+        if (!names.length) {
+          grid.innerHTML = `
+            <div class="co-empty">
+              No desk notes cached yet. ${payload.has_api_key ? 'The scheduler will populate them on its next tick (08:15 UTC daily) — or an admin can POST /api/forecasts/commentary/&lt;commodity&gt;/refresh to kick one off manually.' : 'Commentary requires ANTHROPIC_API_KEY in the environment.'}
+            </div>`;
+          return;
+        }
+        // Order the cards energy-first, same as the forecast grid.
+        const GROUP_PRIORITY = { 'Oil & Gas': 0, 'Agriculture': 1, 'Metals': 2 };
+        const groupFilter = state.group;
+        const rows = names
+          .map((name) => ({ name, entry: data[name] }))
+          .filter((r) => r.entry && r.entry.commentary)
+          .filter((r) => groupFilter === 'all' || r.entry.group === groupFilter)
+          .sort((a, b) => {
+            const ga = GROUP_PRIORITY[a.entry.group] ?? 99;
+            const gb = GROUP_PRIORITY[b.entry.group] ?? 99;
+            return ga - gb || a.name.localeCompare(b.name);
+          });
+        if (!rows.length) {
+          grid.innerHTML = '<div class="co-empty">No desk notes for this group.</div>';
+          return;
+        }
+        grid.innerHTML = rows.map(commentaryCardHtml).join('');
+
+        if (metaEl) {
+          const freshest = rows
+            .map((r) => r.entry.generated_at)
+            .filter(Boolean)
+            .sort()
+            .pop();
+          metaEl.textContent = freshest
+            ? `${rows.length} notes · latest ${freshest.slice(0, 10)}`
+            : `${rows.length} notes`;
+        }
+      })
+      .catch((err) => {
+        grid.innerHTML = `<div class="co-empty">Failed to load desk notes (${err}). Retry in a moment.</div>`;
+      });
+  }
+
+  function commentaryCardHtml({ name, entry }) {
+    const cm = entry.commentary || {};
+    const inputs = entry.inputs || {};
+    const generated = entry.generated_at ? entry.generated_at.slice(0, 10) : '';
+    const confidence = (cm.confidence || 'medium').toLowerCase();
+    const confClass = `co-conf-${confidence}`;
+    const confLabel = confidence.charAt(0).toUpperCase() + confidence.slice(1);
+
+    const tails = (cm.tailwinds || []).map((t) => `<li>${escapeHtml(t)}</li>`).join('');
+    const risks = (cm.risks || []).map((t) => `<li>${escapeHtml(t)}</li>`).join('');
+
+    // Divergence chip: average Δ% across horizons where we have consensus
+    const divs = Object.values(inputs.divergence_pct || {});
+    const avgDiv = divs.length ? divs.reduce((s, v) => s + v, 0) / divs.length : null;
+    const divChip = avgDiv != null
+      ? `<span class="co-div-chip ${Math.abs(avgDiv) < 2 ? 'div-neutral' : (avgDiv > 0 ? 'div-up' : 'div-down')}">
+          ${avgDiv >= 0 ? '+' : ''}${avgDiv.toFixed(1)}% vs Street
+        </span>`
+      : (inputs.bank_count === 0 ? '<span class="co-div-chip div-missing">No consensus on file</span>' : '');
+
+    return `
+      <article class="co-commentary-card">
+        <header class="co-commentary-card-header">
+          <div class="co-commentary-card-title">
+            <h3>${escapeHtml(name)}</h3>
+            <span class="co-commentary-group">${escapeHtml(entry.group || '')}</span>
+          </div>
+          <div class="co-commentary-card-flags">
+            ${divChip}
+            <span class="co-conf-chip ${confClass}" title="Model confidence">${escapeHtml(confLabel)}</span>
+          </div>
+        </header>
+        <p class="co-commentary-thesis">${escapeHtml(cm.thesis || '')}</p>
+        <div class="co-commentary-twocol">
+          <div>
+            <div class="co-commentary-section-label co-tail-label">Tailwinds</div>
+            <ul class="co-commentary-list">${tails || '<li class="co-commentary-empty">—</li>'}</ul>
+          </div>
+          <div>
+            <div class="co-commentary-section-label co-risk-label">Risks</div>
+            <ul class="co-commentary-list">${risks || '<li class="co-commentary-empty">—</li>'}</ul>
+          </div>
+        </div>
+        <div class="co-commentary-stance">
+          <span class="co-commentary-section-label">Vs consensus</span>
+          <p>${escapeHtml(cm.consensus_stance || '')}</p>
+        </div>
+        <footer class="co-commentary-card-footer">
+          <span class="co-commentary-stamp">Generated ${escapeHtml(generated)} · ${inputs.bank_count || 0} banks on file</span>
+        </footer>
+      </article>
+    `;
+  }
 
   document.querySelectorAll('.co-tab').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -71,6 +210,7 @@
       btn.classList.add('active');
       state.group = btn.dataset.group;
       renderGrid();
+      loadCommentary();
     });
   });
 
@@ -79,13 +219,18 @@
     if (!state.data) return;
 
     const groups = (state.data.groups) || {};
-    const groupNames = Object.keys(groups);
+    // Force Energy first on the overview; the tabs already follow this order
+    // (All | Oil & Gas | Agriculture | Metals) and the cards should too.
+    const GROUP_PRIORITY = { 'Oil & Gas': 0, 'Agriculture': 1, 'Metals': 2 };
+    const groupNames = Object.keys(groups).sort(
+      (a, b) => (GROUP_PRIORITY[a] ?? 99) - (GROUP_PRIORITY[b] ?? 99)
+    );
     if (!groupNames.length) {
       grid.innerHTML = '<div class="co-empty">No forecast groups returned by the API. Retry in a moment or open <a href="/data">/data</a> for the full view.</div>';
       return;
     }
 
-    // Flatten into { group, name, commodity, scenarioOrder, scenarioLabels, colors }
+    // Flatten into { group, name, commodity, commodityGroup, scenarioOrder, scenarioLabels, colors }
     const rows = [];
     for (const gName of groupNames) {
       if (state.group !== 'all' && state.group !== gName) continue;
@@ -96,6 +241,7 @@
           group: gName,
           name: cName,
           commodity: c,
+          commodityGroup: g,
           scenarioOrder: (g.scenario_order || []).filter((s) => s !== 'Actual'),
           scenarioLabels: g.scenario_labels || {},
           colors: g.colors || {},
@@ -131,30 +277,571 @@
       `;
     }).join('');
     const slug = row.name.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+    const chart = chartSvg(row);
+    const safeName = escapeHtml(row.name).replace(/"/g, '&quot;');
+    const toolbar = `
+      <div class="co-chart-tools">
+        <button class="co-chart-tool" type="button" data-co-action="expand" data-co-commodity="${safeName}" title="Expand chart">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+        </button>
+        <button class="co-chart-tool" type="button" data-co-action="csv" data-co-commodity="${safeName}" title="Download data (CSV)">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>CSV</span>
+        </button>
+        <button class="co-chart-tool" type="button" data-co-action="png" data-co-commodity="${safeName}" title="Download chart (PNG)">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+          <span>PNG</span>
+        </button>
+      </div>
+    `;
     return `
-      <div class="co-card">
+      <div class="co-card" data-co-card="${safeName}">
         <h3 class="co-card-title">
           <span>${escapeHtml(row.name)}</span>
           ${latest || `<span class="commodity-ticker">${escapeHtml(c.ticker || '')}</span>`}
         </h3>
+        <div class="co-chart-wrap">
+          ${chart}
+          ${toolbar}
+        </div>
         <div class="co-scenarios ${row.scenarioOrder.length === 3 ? 'three' : ''}">
           ${chips}
         </div>
         <div class="co-links">
-          <a href="/data/commodities/forecast-${groupSlug(row.group)}">Full forecast &rarr;</a>
+          <a href="/data/commodities/forecast-${groupSlug(row.group)}" class="co-full-forecast">View full forecast &rarr;</a>
           <a href="#methodology" class="co-load-methodology" data-commodity="${slug}">Methodology</a>
         </div>
       </div>
     `;
   }
 
+  // ── Interactive chart actions: expand, CSV, PNG ─────────────────────
+  // All three work off the inline SVG already rendered inside the card,
+  // so no re-render is needed and nothing has to hit the server.
+
+  function findRowByName(name) {
+    if (!state.data) return null;
+    const groups = state.data.groups || {};
+    for (const [gName, g] of Object.entries(groups)) {
+      const c = (g.commodities || {})[name];
+      if (c) {
+        return {
+          group: gName, name, commodity: c, commodityGroup: g,
+          scenarioOrder: (g.scenario_order || []).filter(s => s !== 'Actual'),
+          scenarioLabels: g.scenario_labels || {},
+          colors: g.colors || {},
+        };
+      }
+    }
+    return null;
+  }
+
+  function csvForCommodity(row) {
+    const c = row.commodity || {};
+    const scenarios = c.scenarios || {};
+    const forecastYear = (state.data && state.data.forecast_year) || new Date().getFullYear();
+    const actualRow = scenarios.Actual || {};
+
+    // History: full array from backend + current-year completed/current-q
+    const histAll = Array.isArray(c.historical) ? c.historical : [];
+    const currentYear = [];
+    ['Q1', 'Q2', 'Q3', 'Q4'].forEach((qk) => {
+      const v = actualRow[qk];
+      const sv = actualRow[qk + '*'];
+      if (typeof v === 'number') currentYear.push({ label: `${forecastYear} ${qk}`, value: v, type: 'actual' });
+      else if (typeof sv === 'number') currentYear.push({ label: `${forecastYear} ${qk}`, value: sv, type: 'current_q_nowcast' });
+    });
+    const historicalRows = histAll
+      .map(h => ({ label: h.label, value: h.avg_price, type: 'historical' }))
+      .concat(currentYear);
+
+    // Forecast: for each scenario, all quarter keys
+    const forecastRows = [];
+    row.scenarioOrder.forEach(sn => {
+      const s = scenarios[sn];
+      if (!s) return;
+      Object.keys(s)
+        .filter(k => /^Q[1-4]\s\d{4}$/.test(k))
+        .sort((a, b) => {
+            const [aQ, aY] = a.split(' '); const [bQ, bY] = b.split(' ');
+            return (parseInt(aY, 10) * 10 + parseInt(aQ[1], 10)) -
+                   (parseInt(bY, 10) * 10 + parseInt(bQ[1], 10));
+        })
+        .forEach(k => {
+          const v = s[k];
+          if (typeof v === 'number') forecastRows.push({ label: k, value: v, type: 'forecast', scenario: sn });
+        });
+      // FY / FY2 annual rollups too
+      ['FY', 'FY2'].forEach((fyKey, idx) => {
+        const val = s[fyKey];
+        if (typeof val === 'number') {
+          const year = forecastYear + (fyKey === 'FY' ? 0 : 1);
+          forecastRows.push({ label: `FY ${year}`, value: val, type: 'forecast_fy', scenario: sn });
+        }
+      });
+    });
+
+    const unit = c.unit || '';
+    const lines = [];
+    lines.push(['Commodity', 'Group', 'Period', 'Value', 'Unit', 'Type', 'Scenario'].join(','));
+    historicalRows.forEach(r => {
+      lines.push([csvCell(row.name), csvCell(row.group), csvCell(r.label), r.value, csvCell(unit), r.type, ''].join(','));
+    });
+    forecastRows.forEach(r => {
+      lines.push([csvCell(row.name), csvCell(row.group), csvCell(r.label), r.value, csvCell(unit), r.type, csvCell(r.scenario || '')].join(','));
+    });
+    return lines.join('\n');
+  }
+
+  function csvCell(v) {
+    if (v == null) return '';
+    const s = String(v);
+    if (/[",\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+    return s;
+  }
+
+  function downloadBlob(filename, text, mime) {
+    const blob = new Blob([text], { type: mime || 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }, 100);
+  }
+
+  function slugify(name) {
+    return String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  }
+
+  function handleCsvDownload(commodityName) {
+    const row = findRowByName(commodityName);
+    if (!row) return;
+    const csv = csvForCommodity(row);
+    const today = new Date().toISOString().slice(0, 10);
+    downloadBlob(`parramacro-${slugify(commodityName)}-${today}.csv`, csv, 'text/csv;charset=utf-8');
+  }
+
+  // Convert an inline SVG node to a PNG blob and trigger a download.
+  // Rasterises via an offscreen Image + 2D canvas at 2x density.
+  function svgToPng(svgEl, filename) {
+    if (!svgEl) return;
+    // Inline computed styles so the exported image doesn't depend on the
+    // stylesheet. We only need colors and stroke properties.
+    const cloned = svgEl.cloneNode(true);
+    cloned.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    // Give the clone an explicit pixel size derived from the rendered one.
+    const rect = svgEl.getBoundingClientRect();
+    const viewBox = svgEl.getAttribute('viewBox') || '';
+    const vb = viewBox.split(/\s+/).map(Number);
+    const vbW = vb[2] || rect.width;
+    const vbH = vb[3] || rect.height;
+    const outW = Math.max(600, Math.round(rect.width * 2));
+    const outH = Math.round(outW * (vbH / vbW));
+    cloned.setAttribute('width', outW);
+    cloned.setAttribute('height', outH);
+    // Inline style tags for the classes our chart uses (chart-specific
+    // selectors only — no need to drag the whole page stylesheet).
+    const styleEl = document.createElement('style');
+    styleEl.textContent = chartExportCss();
+    cloned.insertBefore(styleEl, cloned.firstChild);
+
+    const svgText = new XMLSerializer().serializeToString(cloned);
+    const svgBlob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(svgBlob);
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = outW; canvas.height = outH;
+      const ctx = canvas.getContext('2d');
+      // Fill with surface color so transparency renders as the card bg.
+      ctx.fillStyle = getComputedStyle(document.body).getPropertyValue('--co-surface').trim() || '#0f172a';
+      ctx.fillRect(0, 0, outW, outH);
+      ctx.drawImage(img, 0, 0, outW, outH);
+      URL.revokeObjectURL(url);
+      canvas.toBlob((pngBlob) => {
+        if (!pngBlob) return;
+        const pngUrl = URL.createObjectURL(pngBlob);
+        const a = document.createElement('a');
+        a.href = pngUrl;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => {
+          document.body.removeChild(a);
+          URL.revokeObjectURL(pngUrl);
+        }, 100);
+      }, 'image/png');
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      alert('Failed to render PNG');
+    };
+    img.src = url;
+  }
+
+  // CSS the PNG export embeds — stylesheet-independent copies of the
+  // chart classes so the exported image looks like the card chart.
+  function chartExportCss() {
+    const fg = getComputedStyle(document.body);
+    const dim = fg.getPropertyValue('--co-text-dim').trim() || '#94a3b8';
+    const mute = fg.getPropertyValue('--co-text-mute').trim() || '#64748b';
+    const accent = fg.getPropertyValue('--co-accent').trim() || '#3b82f6';
+    const good = fg.getPropertyValue('--co-good').trim() || '#10b981';
+    const bad = fg.getPropertyValue('--co-bad').trim() || '#ef4444';
+    const border = fg.getPropertyValue('--co-border').trim() || 'rgba(255,255,255,0.1)';
+    return `
+      .co-mini-histline{stroke:${dim};stroke-linejoin:round;stroke-linecap:round}
+      .co-mini-histarea{fill:${dim};opacity:0.12}
+      .co-mini-fcshade{fill:${accent};opacity:0.04}
+      .co-mini-separator{stroke:${border};stroke-width:1;stroke-dasharray:2,3}
+      .co-mini-scen-base{stroke:${accent}}
+      .co-mini-scen-bull{stroke:${good}}
+      .co-mini-scen-bear{stroke:${bad}}
+      .co-mini-tick,.co-mini-ylabel{font-size:9px;font-family:ui-monospace,Menlo,Consolas,monospace;fill:${mute}}
+      .co-mini-endlabel{font-size:9px;font-weight:700;font-family:ui-monospace,Menlo,Consolas,monospace}
+    `;
+  }
+
+  function handlePngDownload(commodityName) {
+    const card = document.querySelector('.co-card[data-co-card="' + CSS.escape(commodityName) + '"]');
+    const svg = card ? card.querySelector('.co-mini-chart svg') : null;
+    if (!svg) { alert('No chart found'); return; }
+    const today = new Date().toISOString().slice(0, 10);
+    svgToPng(svg, `parramacro-${slugify(commodityName)}-${today}.png`);
+  }
+
+  // Modal — enlarged chart + chip row + a quarterly values table.
+  function openModalForCommodity(commodityName) {
+    const row = findRowByName(commodityName);
+    if (!row) return;
+    const overlay = document.getElementById('co-modal-overlay');
+    const title = document.getElementById('co-modal-title');
+    const sub = document.getElementById('co-modal-sub');
+    const body = document.getElementById('co-modal-body');
+    const footer = document.getElementById('co-modal-footer');
+    if (!overlay || !body) return;
+
+    const c = row.commodity || {};
+    const unit = c.unit ? ` <span class="commodity-unit">${escapeHtml(c.unit)}</span>` : '';
+    title.innerHTML = escapeHtml(commodityName)
+      + (c.latest_close != null
+          ? ` <span class="commodity-spot">${fmtPrice(c.latest_close)}${unit}</span>`
+          : '');
+    sub.textContent = row.group + ' · ' + (c.ticker || '');
+
+    // Render a larger chart (same SVG routine, but we'll scale via CSS)
+    const big = chartSvg(row);
+    // Chips
+    const scenarios = c.scenarios || {};
+    const chips = row.scenarioOrder.map((sName) => {
+      const s = scenarios[sName] || {};
+      const val = pickHorizon(s);
+      const cls = sceneChipClass(sName);
+      const titleTxt = (row.scenarioLabels[sName] || '').replace(/"/g, '&quot;');
+      return `
+        <div class="co-scenario ${cls}" title="${titleTxt}">
+          <span class="label">${escapeHtml(shortLabel(sName))}</span>
+          <span class="value">${val != null ? fmtPrice(val) : '—'}</span>
+          <span class="horizon">${horizonLabel(s)}</span>
+        </div>
+      `;
+    }).join('');
+
+    // Quarterly values table across forecast horizons for each scenario
+    const forecastKeys = Object.keys(scenarios[row.scenarioOrder[0]] || {})
+      .filter(k => /^Q[1-4]\s\d{4}$/.test(k))
+      .sort((a, b) => {
+          const [aQ, aY] = a.split(' '); const [bQ, bY] = b.split(' ');
+          return (parseInt(aY, 10) * 10 + parseInt(aQ[1], 10)) -
+                 (parseInt(bY, 10) * 10 + parseInt(bQ[1], 10));
+      });
+    let tableHtml = '';
+    if (forecastKeys.length) {
+      tableHtml = '<table class="co-modal-table"><thead><tr><th>Scenario</th>';
+      forecastKeys.forEach(k => { tableHtml += `<th>${escapeHtml(k)}</th>`; });
+      tableHtml += '<th>FY</th><th>FY next</th></tr></thead><tbody>';
+      row.scenarioOrder.forEach(sn => {
+        const s = scenarios[sn] || {};
+        tableHtml += `<tr><td class="co-modal-scen-${sceneChipClass(sn)}">${escapeHtml(sn)}</td>`;
+        forecastKeys.forEach(k => {
+          const v = s[k];
+          tableHtml += `<td>${typeof v === 'number' ? fmtPrice(v) : '—'}</td>`;
+        });
+        tableHtml += `<td>${typeof s.FY === 'number' ? fmtPrice(s.FY) : '—'}</td>`;
+        tableHtml += `<td>${typeof s.FY2 === 'number' ? fmtPrice(s.FY2) : '—'}</td>`;
+        tableHtml += '</tr>';
+      });
+      tableHtml += '</tbody></table>';
+    }
+
+    body.innerHTML = `
+      <div class="co-modal-chart">${big}</div>
+      <div class="co-scenarios ${row.scenarioOrder.length === 3 ? 'three' : ''}" style="padding-top:0;border-top:0;margin-bottom:12px;">
+        ${chips}
+      </div>
+      ${tableHtml}
+    `;
+    footer.innerHTML = `
+      <a href="/data/commodities/forecast-${groupSlug(row.group)}" class="co-full-forecast">View full forecast &rarr;</a>
+    `;
+
+    // Wire the modal toolbar CSV/PNG to this commodity
+    document.getElementById('co-modal-csv').onclick = () => handleCsvDownload(commodityName);
+    document.getElementById('co-modal-png').onclick = () => {
+      // Use the modal's enlarged SVG as the source for the export so the
+      // PNG matches what the user is looking at.
+      const svg = body.querySelector('.co-mini-chart svg');
+      if (!svg) return;
+      const today = new Date().toISOString().slice(0, 10);
+      svgToPng(svg, `parramacro-${slugify(commodityName)}-${today}.png`);
+    };
+
+    overlay.hidden = false;
+    document.body.classList.add('co-modal-open');
+  }
+
+  function closeModal() {
+    const overlay = document.getElementById('co-modal-overlay');
+    if (!overlay) return;
+    overlay.hidden = true;
+    document.body.classList.remove('co-modal-open');
+  }
+
+  // Delegated listeners for the per-card toolbar + modal controls.
+  document.addEventListener('click', (e) => {
+    const toolBtn = e.target.closest('[data-co-action]');
+    if (toolBtn) {
+      e.preventDefault();
+      const action = toolBtn.getAttribute('data-co-action');
+      const cName = toolBtn.getAttribute('data-co-commodity');
+      if (action === 'expand') openModalForCommodity(cName);
+      else if (action === 'csv') handleCsvDownload(cName);
+      else if (action === 'png') handlePngDownload(cName);
+      return;
+    }
+    if (e.target.id === 'co-modal-close' || e.target.id === 'co-modal-overlay') {
+      closeModal();
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeModal();
+  });
+
+  // Per-card inline SVG mini chart: historical quarterly prices as a solid
+  // line + one dashed trajectory per scenario across the forecast horizon.
+  // No external chart library — keeps the /commodities page lean.
+  function chartSvg(row) {
+    const c = row.commodity || {};
+    const scenarios = c.scenarios || {};
+    const scenarioColorsMap = (row.commodityGroup && row.commodityGroup.scenario_colors) || {};
+    const scenarioOrder = row.scenarioOrder || [];
+
+    // Historical (prior years): `c.historical` holds quarterly averages for
+    // years year-HISTORY_YEARS .. year-1. The BACKEND SPEC excludes the
+    // current year from that array, so if we plotted only histAll the chart
+    // would jump from Q4 last-year straight to Q1 next-year — missing all
+    // completed quarters in the current year. Pull those + the current-
+    // quarter nowcast from the Actual scenario row and append them so the
+    // chart's history runs right up to today.
+    const histAll = Array.isArray(c.historical) ? c.historical : [];
+    const actualRow = scenarios.Actual || {};
+    const forecastYear = (state.data && state.data.forecast_year) || new Date().getFullYear();
+
+    const currentYearHist = [];
+    // Completed Q1/Q2/Q3 of current year are keyed "Q1".."Q3" in actualRow
+    // with type 'actual'; current quarter is "Q4*" (or similar) with type
+    // 'current_q'. Pull them in order and label them with the current year.
+    ['Q1', 'Q2', 'Q3', 'Q4'].forEach((qk) => {
+      const val = actualRow[qk];
+      const starVal = actualRow[qk + '*'];
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        currentYearHist.push({
+          year: forecastYear,
+          quarter: parseInt(qk[1], 10),
+          label: `${forecastYear} ${qk}`,
+          avg_price: val,
+          current: false,
+        });
+      } else if (typeof starVal === 'number' && Number.isFinite(starVal)) {
+        // current-quarter nowcast (asterisk-suffixed key)
+        currentYearHist.push({
+          year: forecastYear,
+          quarter: parseInt(qk[1], 10),
+          label: `${forecastYear} ${qk}`,
+          avg_price: starVal,
+          current: true,
+        });
+      }
+    });
+
+    // Combine, then take last 8 points so the chart isn't cramped.
+    const combinedHist = histAll.concat(currentYearHist);
+    const hist = combinedHist.slice(-8);
+
+    // Forecast labels (year-explicit "Q1 2027" etc.) come from the group
+    // time context; we re-derive them from any scenario row's own keys.
+    const sampleScenario = scenarioOrder.find(s => scenarios[s]) || scenarioOrder[0];
+    const forecastKeys = sampleScenario
+      ? Object.keys(scenarios[sampleScenario] || {})
+          .filter(k => /^Q[1-4]\s\d{4}$/.test(k))
+          .sort((a, b) => {
+              const [aQ, aY] = a.split(' '); const [bQ, bY] = b.split(' ');
+              return (parseInt(aY, 10) * 10 + parseInt(aQ[1], 10)) -
+                     (parseInt(bY, 10) * 10 + parseInt(bQ[1], 10));
+          })
+      : [];
+
+    // Build a flat [{label, type, value, historical}] timeline for scaling
+    const points = [];
+    hist.forEach(h => {
+      points.push({ label: h.label, value: h.avg_price, type: 'hist' });
+    });
+    const histLen = points.length;
+    forecastKeys.forEach(k => { points.push({ label: k, type: 'fc' }); });
+
+    // Compute scale across all plotted values (hist + all scenario forecasts)
+    const allVals = [];
+    hist.forEach(h => { if (typeof h.avg_price === 'number') allVals.push(h.avg_price); });
+    scenarioOrder.forEach(sn => {
+      const s = scenarios[sn] || {};
+      forecastKeys.forEach(k => {
+        const v = s[k];
+        if (typeof v === 'number') allVals.push(v);
+      });
+    });
+    if (!allVals.length) return '<div class="co-mini-chart-empty">No history or forecast data</div>';
+
+    const minV = Math.min(...allVals);
+    const maxV = Math.max(...allVals);
+    const span = Math.max(maxV - minV, 1e-6);
+    const padPct = 0.08;
+    const vMin = minV - span * padPct;
+    const vMax = maxV + span * padPct;
+
+    const W = 280, H = 90;
+    const pad = { l: 10, r: 32, t: 8, b: 20 };
+    const innerW = W - pad.l - pad.r;
+    const innerH = H - pad.t - pad.b;
+    const n = points.length;
+    const xAt = i => pad.l + (i * innerW) / Math.max(1, n - 1);
+    const yAt = v => pad.t + innerH - ((v - vMin) / (vMax - vMin)) * innerH;
+
+    const forecastStartIdx = histLen;         // index where forecast begins
+    const anchorIdx = Math.max(0, histLen - 1); // last historical point (anchor)
+    const anchorX = xAt(anchorIdx);
+
+    // Historical polyline
+    const histPts = hist
+      .map((h, i) => (typeof h.avg_price === 'number' ? `${xAt(i)},${yAt(h.avg_price)}` : null))
+      .filter(Boolean)
+      .join(' ');
+
+    // Historical area (subtle)
+    const histAreaPath = hist.length
+      ? (() => {
+          const segs = hist
+            .map((h, i) => typeof h.avg_price === 'number' ? `L ${xAt(i)} ${yAt(h.avg_price)}` : null)
+            .filter(Boolean);
+          if (!segs.length) return '';
+          const first = segs[0].slice(2); // strip "L "
+          return `M ${first} ${segs.slice(1).join(' ')} L ${xAt(histLen - 1)} ${H - pad.b} L ${xAt(0)} ${H - pad.b} Z`;
+        })()
+      : '';
+
+    // Per-scenario forecast polylines
+    const scenarioPaths = scenarioOrder.map(sn => {
+      const s = scenarios[sn];
+      if (!s) return '';
+      // Build points: start from anchor (last historical price) then forecast values
+      const lastHistVal = hist.length ? hist[hist.length - 1].avg_price : null;
+      const forecastVals = forecastKeys.map(k => s[k]);
+      const seq = [];
+      if (typeof lastHistVal === 'number') {
+        seq.push({ x: anchorX, y: yAt(lastHistVal) });
+      }
+      forecastVals.forEach((v, i) => {
+        if (typeof v === 'number') {
+          seq.push({ x: xAt(forecastStartIdx + i), y: yAt(v) });
+        }
+      });
+      if (seq.length < 2) return '';
+      const d = 'M ' + seq.map(p => `${p.x} ${p.y}`).join(' L ');
+      const color = scenarioColorsMap[sn] || scenarioBaseColor(sn);
+      const sClass = sceneChipClass(sn);
+      // Endpoint label — value at last forecast horizon
+      const last = seq[seq.length - 1];
+      const lastVal = forecastVals[forecastVals.length - 1];
+      const lastLabel = typeof lastVal === 'number'
+        ? `<text x="${last.x + 4}" y="${last.y + 3}" class="co-mini-endlabel" fill="${color}">${fmtPrice(lastVal)}</text>`
+        : '';
+      return `<path d="${d}" fill="none" stroke="${color}" stroke-width="1.6" stroke-dasharray="3,2.5" class="co-mini-scen-${sClass}" />` + lastLabel;
+    }).join('');
+
+    // Forecast-portion background shading
+    const fcShade = forecastKeys.length > 1
+      ? `<rect x="${xAt(forecastStartIdx)}" y="${pad.t}" width="${W - pad.r - xAt(forecastStartIdx)}" height="${innerH}" class="co-mini-fcshade" />`
+      : '';
+
+    // Vertical separator between history and forecast
+    const sepX = xAt(forecastStartIdx);
+    const separator = forecastKeys.length && histLen
+      ? `<line x1="${sepX}" x2="${sepX}" y1="${pad.t}" y2="${H - pad.b}" class="co-mini-separator" />`
+      : '';
+
+    // X-axis ticks: show leftmost historical label, forecast boundary, last forecast label
+    const ticks = [];
+    if (hist.length) {
+      ticks.push({ x: xAt(0), txt: hist[0].label.replace(' Q', ' Q') });
+    }
+    if (forecastKeys.length) {
+      ticks.push({ x: xAt(n - 1), txt: forecastKeys[forecastKeys.length - 1] });
+    }
+    const tickEls = ticks.map(t => {
+      const anchor = t.x < W / 2 ? 'start' : 'end';
+      return `<text x="${t.x}" y="${H - 6}" class="co-mini-tick" text-anchor="${anchor}">${escapeHtml(t.txt)}</text>`;
+    }).join('');
+
+    // Y-axis min/max annotations (right side)
+    const yLabels =
+      `<text x="${W - pad.r + 4}" y="${yAt(maxV) + 3}" class="co-mini-ylabel">${fmtPrice(maxV)}</text>` +
+      `<text x="${W - pad.r + 4}" y="${yAt(minV) + 3}" class="co-mini-ylabel">${fmtPrice(minV)}</text>`;
+
+    return `
+      <div class="co-mini-chart">
+        <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" width="100%" height="100%" aria-hidden="true">
+          ${fcShade}
+          ${separator}
+          ${histAreaPath ? `<path d="${histAreaPath}" class="co-mini-histarea" />` : ''}
+          ${histPts ? `<polyline points="${histPts}" fill="none" class="co-mini-histline" stroke-width="1.8" />` : ''}
+          ${scenarioPaths}
+          ${tickEls}
+          ${yLabels}
+        </svg>
+      </div>
+    `;
+  }
+
+  function scenarioBaseColor(scenarioName) {
+    const cls = sceneChipClass(scenarioName);
+    if (cls === 'bull') return 'var(--co-good, #10b981)';
+    if (cls === 'bear') return 'var(--co-bad, #ef4444)';
+    return 'var(--co-accent, #3b82f6)';
+  }
+
   // Pick a 1Y-ahead point out of the scenario row. Backend rows are keyed
   // by quarter (Q1..Q4) + FY + FY2. FY = end of forecast year, FY2 = next.
   function pickHorizon(scenarioRow) {
     if (!scenarioRow) return null;
-    if (scenarioRow.FY != null) return scenarioRow.FY;
+    // Prefer the next-year horizon — it is fully inside the forecast window.
+    // Current-year FY mixes actuals and the current-quarter nowcast, which
+    // is misleading once we are late in the calendar year.
     if (scenarioRow.FY2 != null) return scenarioRow.FY2;
-    // Fall back to the last numeric quarter value in the row.
+    if (scenarioRow.FY != null) return scenarioRow.FY;
     for (const key of ['Q4', 'Q3', 'Q2', 'Q1']) {
       if (scenarioRow[key] != null) return scenarioRow[key];
     }
@@ -163,8 +850,9 @@
 
   function horizonLabel(scenarioRow) {
     if (!scenarioRow) return '';
-    if (scenarioRow.FY != null) return 'FY end';
-    if (scenarioRow.FY2 != null) return 'FY next';
+    const yr = (state.data && state.data.forecast_year) || new Date().getFullYear();
+    if (scenarioRow.FY2 != null) return 'FY ' + (yr + 1);
+    if (scenarioRow.FY != null) return 'FY ' + yr;
     return 'latest Q';
   }
 
