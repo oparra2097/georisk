@@ -1,0 +1,101 @@
+name: Backtest vs Tellimer
+
+# One-shot: run our credit-default walkforward backtest, join the
+# predictions against Tellimer's extension-universe PDs (committed
+# to data/benchmarks/tellimer_extension_pds.csv), score both models
+# against realized sovereign default events (CRAG), and commit the
+# head-to-head markdown + JSON report back to main.
+#
+# Fire manually from the Actions tab. Takes ~20-30 min per full
+# walkforward run on the GH runner. Expensive, so no cron trigger —
+# only runs when the operator asks.
+
+on:
+  workflow_dispatch:
+    inputs:
+      method:
+        description: 'backtest method (groupkfold | walkforward)'
+        default: 'walkforward'
+        required: false
+      horizons:
+        description: 'horizons to run (e.g. 1,3,5)'
+        default: '1,3,5'
+        required: false
+      event_types:
+        description: 'CRAG event types to count as defaults'
+        default: 'default,restructuring'
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: backtest-vs-tellimer
+  cancel-in-progress: false
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install deps
+        run: pip install -r requirements.txt
+
+      - name: Walkforward backtest + per-prediction emit
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          PYTHONUNBUFFERED: '1'
+        run: |
+          python scripts/backtest_credit_default.py \
+            --horizon "${{ github.event.inputs.horizons || '1,3,5' }}" \
+            --method "${{ github.event.inputs.method || 'walkforward' }}" \
+            --emit-predictions data/cache/backtest \
+            --out data/cache/backtest/backtest_report.json
+
+      - name: Ingest Tellimer xlsx (if updated via upload)
+        run: |
+          # The committed CSV is the source of truth; this step is a
+          # no-op unless someone re-ran the ingester locally and
+          # pushed. Re-running here would require the xlsx which
+          # isn't in the repo.
+          test -f data/benchmarks/tellimer_extension_pds.csv \
+            || { echo "missing tellimer CSV; commit it first" ; exit 1 ; }
+
+      - name: Head-to-head score + report
+        run: |
+          python scripts/compare_vs_tellimer.py \
+            --horizons "${{ github.event.inputs.horizons || '1,3,5' }}" \
+            --predictions-dir data/cache/backtest \
+            --tellimer-csv data/benchmarks/tellimer_extension_pds.csv \
+            --defaults-csv data/sovereign_defaults.csv \
+            --event-types "${{ github.event.inputs.event_types || 'default,restructuring' }}" \
+            --out-json data/benchmarks/vs_tellimer_report.json
+
+      - name: Commit + push report
+        run: |
+          set -euo pipefail
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/benchmarks/ data/cache/backtest/ 2>/dev/null || true
+          if git diff --cached --quiet; then
+            echo "no diff, skipping commit"
+          else
+            git commit -m "Backtest vs Tellimer ${{ github.event.inputs.method || 'walkforward' }} $(date -u +'%Y-%m-%d %H:%M UTC')"
+            for attempt in 1 2 3; do
+              if git push; then break; fi
+              git pull --rebase origin main
+              sleep $((attempt * 2))
+            done
+          fi

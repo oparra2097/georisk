@@ -120,10 +120,18 @@ def main() -> int:
     parser.add_argument('--out', default=str(DEFAULT_OUT))
     parser.add_argument('--excel', default='',
                         help='Optional path to write an Excel report alongside the JSON.')
+    parser.add_argument('--emit-predictions', default='',
+                        help='Optional directory. When set, writes per-(iso3, year, pd) '
+                             'rows to <dir>/backtest_predictions_<h>y.json for each horizon. '
+                             'Consumed by scripts/compare_vs_tellimer.py.')
     args = parser.parse_args()
 
     horizons = parse_horizons(args.horizon)
     thresholds = parse_thresholds(args.thresholds)
+
+    pred_dir = Path(args.emit_predictions) if args.emit_predictions else None
+    if pred_dir:
+        pred_dir.mkdir(parents=True, exist_ok=True)
 
     report = {
         'method': args.method,
@@ -133,10 +141,12 @@ def main() -> int:
 
     for h in horizons:
         print(f'\n[backtest] {args.method} for horizon={h}y …')
+        pred_path = str(pred_dir / f'backtest_predictions_{h}y.json') if pred_dir else None
         try:
             hz = cd_backtest.backtest_horizon(
                 horizon_years=h, method=args.method,
                 thresholds=thresholds, years_back=args.years_back,
+                predictions_json_path=pred_path,
             )
         except Exception as e:
             print(f'[backtest] FAILED (h={h}): {e}')
