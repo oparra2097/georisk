@@ -102,22 +102,18 @@
         const canvas = document.getElementById('panel-chart');
         if (!canvas || !canvas.width) { showShareToast('No chart to download yet'); return; }
         try {
-            const tmp = document.createElement('canvas');
-            tmp.width = canvas.width;
-            tmp.height = canvas.height;
-            const ctx = tmp.getContext('2d');
-            ctx.fillStyle = Theme.c('surface');            // slate-900, matches site bg
-            ctx.fillRect(0, 0, tmp.width, tmp.height);
-            ctx.drawImage(canvas, 0, 0);
+            // Same branded layout as the dashboards (static/js/chart-export.js):
+            // title top-left, source bottom-left, Parra Macro logo bottom-right.
             const ds = PD.findDataset(state.category, state.dataset);
-            const base = (ds ? ds.label : 'chart').replace(/[^a-z0-9]+/gi, '-').toLowerCase();
+            const label = ds ? ds.label : 'Chart';
+            const source = ds && ds.source ? ds.source.replace(/^ParraMacro$/, 'Parra Macro') : '';
+            const base = label.replace(/[^a-z0-9]+/gi, '-').toLowerCase();
             const view = state.reserveType ? '-' + state.reserveType : '';
-            const a = document.createElement('a');
-            a.href = tmp.toDataURL('image/png');
-            a.download = 'parramacro-' + base + view + '.png';
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
+            ChartExport.download(canvas, {
+                title: label,
+                source: source,
+                filename: 'parramacro-' + base + view + '.png',
+            });
             showShareToast('PNG downloaded');
         } catch (err) {
             showShareToast('PNG export failed');
@@ -2906,8 +2902,8 @@
         var canvasEl = document.getElementById('panel-chart');
         if (!canvasEl) return;
         if (container) {
-            container.style.background = Theme.c('ink-strong');
-            container.style.borderColor = Theme.c('ink');
+            container.style.background = Theme.c('surface');
+            container.style.borderColor = Theme.c('rule');
             container.style.height = (window.innerWidth < 768 ? 380 : 470) + 'px';
         }
 
@@ -2919,7 +2915,7 @@
         var yMax = Math.ceil(vMax / step) * step;
         if (yMax - yMin < 2) yMax = yMin + 2;
 
-        var INK = Theme.c('surface'), MUTED = Theme.c('ink-5'), GREEN = Theme.c('series-tariff');
+        var INK = Theme.c('ink-strong'), MUTED = Theme.c('ink-2'), GREEN = Theme.c('series-tariff');
         var FONT = 'Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
         var datasets = [{
             label: 'US effective tariff rate',
@@ -2938,8 +2934,8 @@
             datasets.push({
                 label: 'Statutory rate (Yale Budget Lab, monthly avg)',
                 data: statVals,
-                borderColor: Theme.c('ink-3'),
-                backgroundColor: Theme.c('ink-3'),
+                borderColor: Theme.c('ink-4'),
+                backgroundColor: Theme.c('ink-4'),
                 borderWidth: 1.5,
                 borderDash: [5, 4],
                 pointRadius: 0,
@@ -2956,18 +2952,13 @@
             beforeDraw: function (chart) {
                 var c = chart.ctx;
                 c.save();
-                c.fillStyle = Theme.c('ink-strong');
+                c.fillStyle = Theme.c('surface');
                 c.fillRect(0, 0, chart.width, chart.height);
                 c.restore();
             },
             afterDraw: function (chart) {
                 var c = chart.ctx, area = chart.chartArea;
                 c.save();
-                c.fillStyle = Theme.c('ink-4');
-                c.font = '600 9px Helvetica, Arial, sans-serif';
-                c.textAlign = 'right';
-                c.textBaseline = 'top';
-                c.fillText('PARRA MACRO', chart.width - 6, 4);
                 c.fillStyle = MUTED;
                 c.font = '10px Helvetica, Arial, sans-serif';
                 c.textAlign = 'center';
@@ -3039,10 +3030,10 @@
                             labels: { color: INK, font: { size: 11, family: FONT }, usePointStyle: true, pointStyle: 'line', boxWidth: 26, padding: 14 },
                         },
                         tooltip: {
-                            backgroundColor: Theme.c('ink-strong'),
+                            backgroundColor: Theme.c('surface'),
                             titleColor: INK,
                             bodyColor: MUTED,
-                            borderColor: Theme.c('ink-2'),
+                            borderColor: Theme.c('rule-strong'),
                             borderWidth: 1,
                             titleFont: { weight: '600', family: FONT },
                             bodyFont: { family: FONT },
@@ -3064,7 +3055,7 @@
                         x: {
                             type: 'category',
                             grid: { display: false },
-                            border: { color: Theme.c('ink-3') },
+                            border: { color: Theme.c('ink-5') },
                             ticks: {
                                 color: MUTED,
                                 font: { size: 10, family: FONT },
@@ -3085,7 +3076,7 @@
                             min: yMin,
                             max: yMax,
                             grid: { display: false },
-                            border: { color: Theme.c('ink-3') },
+                            border: { color: Theme.c('ink-5') },
                             ticks: yTicks,
                         },
                         y2: {
@@ -3093,7 +3084,7 @@
                             min: yMin,
                             max: yMax,
                             grid: { display: false },
-                            border: { color: Theme.c('ink-3') },
+                            border: { color: Theme.c('ink-5') },
                             ticks: yTicks,
                         },
                     },
