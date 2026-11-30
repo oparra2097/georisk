@@ -1,0 +1,13 @@
+# Keep secrets, local state and VCS out of the image. Committed caches
+# and CSVs under data/ are still included (the app falls back to them).
+.git
+.github
+.env
+.env.*
+venv/
+.venv/
+__pycache__/
+*.pyc
+data/*.db
+data/*.db-*
+data/og-cache/

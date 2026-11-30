@@ -733,6 +733,43 @@ def admin_dashboard():
     return render_template('admin.html', users=users, stats=stats, active_page='data')
 
 
+@auth_bp.route('/admin/backup')
+@login_required
+def admin_backup():
+    """Download the databases that can't be rebuilt from source.
+
+    users.db (accounts, API-key hashes) and georisk.db (score history)
+    are copied with SQLite's online backup API, so the snapshot is
+    consistent while the site keeps writing, then bundled as .tar.gz.
+    Used for host migrations and as an offsite backup.
+    """
+    if not _is_admin():
+        return 'Unauthorized', 403
+    import io
+    import tarfile
+    import tempfile
+    from flask import send_file
+
+    buf = io.BytesIO()
+    with tempfile.TemporaryDirectory() as tmp, tarfile.open(fileobj=buf, mode='w:gz') as tar:
+        for name in ('users.db', 'georisk.db'):
+            src_path = os.path.join(Config.DATA_DIR, name)
+            if not os.path.exists(src_path):
+                continue
+            dst_path = os.path.join(tmp, name)
+            src, dst = sqlite3.connect(src_path), sqlite3.connect(dst_path)
+            try:
+                src.backup(dst)
+            finally:
+                dst.close()
+                src.close()
+            tar.add(dst_path, arcname=name)
+    buf.seek(0)
+    stamp = datetime.utcnow().strftime('%Y%m%d-%H%M')
+    return send_file(buf, mimetype='application/gzip', as_attachment=True,
+                     download_name=f'parramacro-backup-{stamp}.tar.gz')
+
+
 @auth_bp.route('/admin/toggle-access/<int:user_id>', methods=['POST'])
 @login_required
 def admin_toggle_access(user_id):

@@ -51,7 +51,10 @@
             <h1>User Management</h1>
             <p>Manage accounts, verification, and insurance data access</p>
         </div>
-        <a href="/data" class="admin-back">&larr; Back to Data</a>
+        <div style="display: flex; gap: 16px; align-items: center;">
+            <a href="/auth/admin/backup" class="admin-back" title="users.db + georisk.db as .tar.gz">Download backup</a>
+            <a href="/data" class="admin-back">&larr; Back to Data</a>
+        </div>
     </div>
 
     {% with messages = get_flashed_messages(with_categories=true) %}

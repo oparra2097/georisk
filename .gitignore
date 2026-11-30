@@ -39,3 +39,6 @@ data/credit_default_fit/*
 # Commodity model cache artifacts (regenerated on monthly refit)
 backend/cache/commodity_models/*.pkl
 backend/cache/commodity_models/*.json
+
+# Fly secrets file for `fly secrets import` (docs/deploy-fly.md)
+secrets.env
