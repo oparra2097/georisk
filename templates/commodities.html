@@ -2,7 +2,7 @@
 {% block title %}Commodities — Parra Macro{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/commodities.css') }}?v=5">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/commodities.css') }}?v=6">
 {% endblock %}
 
 {% block content %}
@@ -679,9 +679,11 @@
       }
     });
 
-    // Combine, then take last 8 points so the chart isn't cramped.
+    // Combine, then take the last 20 quarters (5 years) so the card shows
+    // enough context to read the cycle. The SVG mini chart width still
+    // handles 20+4 = 24 points at ~12px apart without crowding.
     const combinedHist = histAll.concat(currentYearHist);
-    const hist = combinedHist.slice(-8);
+    const hist = combinedHist.slice(-20);
 
     // Forecast labels (year-explicit "Q1 2027" etc.) come from the group
     // time context; we re-derive them from any scenario row's own keys.
