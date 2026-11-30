@@ -405,7 +405,8 @@ def _fit_and_predict_walkforward(X, y, features, meta, min_train_years: int = 10
 def backtest_horizon(horizon_years: int = 1,
                      method: str = 'groupkfold',
                      thresholds: Iterable[float] = (0.20, 0.30, 0.40, 0.50, 0.60),
-                     years_back: int = 25) -> Dict:
+                     years_back: int = 25,
+                     predictions_json_path: Optional[str] = None) -> Dict:
     """Full backtest for one horizon. Returns a dict with the
     sensitivity table + fold metadata + AUC/Brier summary.
 
@@ -413,6 +414,21 @@ def backtest_horizon(horizon_years: int = 1,
       - ``groupkfold`` (default) — country-level 5-fold OOS. Fast.
       - ``walkforward``           — expanding-window OOS by cutoff year.
                                     Tighter on temporal leakage; slower.
+
+    ``predictions_json_path`` (optional): if set, write the full
+    per-(iso3, year) OOS prediction set as JSON to that path, in
+    the shape consumed by ``scripts/compare_vs_tellimer.py``:
+
+        {
+          "horizon_years": 1,
+          "method": "walkforward",
+          "as_of": "2026-11-30T12:00:00Z",
+          "predictions": [
+            {"iso3": "NER", "year": 2023, "pd": 0.74,
+             "default_in_horizon": 0},
+            ...
+          ]
+        }
     """
     import numpy as np
     from sklearn.metrics import roc_auc_score, brier_score_loss
@@ -465,6 +481,31 @@ def backtest_horizon(horizon_years: int = 1,
         horizon_years=horizon_years,
     )
     table = sensitivity_table(predictions, horizon_years, thresholds)
+
+    # Optional: emit per-(iso3, year) predictions for downstream
+    # head-to-head analysis (e.g. scripts/compare_vs_tellimer.py).
+    if predictions_json_path:
+        import json as _json
+        import os as _os
+        import time as _time
+        rows = [
+            {
+                'iso3': str(iso3_arr[i]),
+                'year': int(year_arr[i]),
+                'pd': float(proba_v[i]),
+                'default_in_horizon': int(y_v[i]),
+            }
+            for i in range(len(iso3_arr))
+        ]
+        _os.makedirs(_os.path.dirname(predictions_json_path) or '.', exist_ok=True)
+        with open(predictions_json_path, 'w') as _fh:
+            _json.dump({
+                'horizon_years': horizon_years,
+                'method': method,
+                'as_of': _time.strftime('%Y-%m-%dT%H:%M:%SZ', _time.gmtime()),
+                'n_predictions': len(rows),
+                'predictions': rows,
+            }, _fh)
 
     return {
         'horizon_years': horizon_years,
