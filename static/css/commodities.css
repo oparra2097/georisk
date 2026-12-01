@@ -348,6 +348,127 @@ body.co-modal-open {
 .co-modal-table td.co-modal-scen-base { color: var(--co-accent); }
 .co-modal-table td.co-modal-scen-bull { color: var(--co-good); }
 .co-modal-table td.co-modal-scen-bear { color: var(--co-bad); }
+
+/* Scenario builder (inside the expand modal) */
+.co-scenario-builder {
+  margin: 14px 0;
+  padding: 14px;
+  background: var(--co-surface-2);
+  border: 1px solid var(--co-border);
+  border-radius: 8px;
+}
+.co-scenario-builder-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+.co-scenario-builder-header h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--co-text);
+  letter-spacing: -0.01em;
+}
+.co-scenario-builder-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.co-scenario-reset {
+  background: color-mix(in srgb, var(--co-text) 4%, transparent);
+  color: var(--co-text-dim);
+  border: 1px solid var(--co-border);
+  border-radius: 4px;
+  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+.co-scenario-reset:hover {
+  background: var(--co-accent);
+  color: var(--ink-strong, #fff);
+  border-color: var(--co-accent);
+}
+.co-scenario-status {
+  font-size: 11px;
+  color: var(--co-text-mute);
+  font-style: italic;
+  min-width: 60px;
+  text-align: right;
+}
+.co-scenario-sub {
+  margin: 0 0 12px;
+  font-size: 11px;
+  color: var(--co-text-mute);
+  line-height: 1.5;
+}
+.co-scenario-sliders {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+}
+.co-scenario-loading,
+.co-scenario-empty {
+  font-size: 11px;
+  color: var(--co-text-mute);
+  padding: 8px 4px;
+  font-style: italic;
+}
+.co-scenario-slider-row {
+  padding: 8px 10px;
+  background: var(--co-surface);
+  border: 1px solid var(--co-border);
+  border-radius: 6px;
+}
+.co-scenario-slider-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.co-scenario-slider-name {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--co-text);
+}
+.co-scenario-slider-val {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--co-accent);
+  font-variant-numeric: tabular-nums;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+}
+.co-scenario-slider-row input[type="range"] {
+  width: 100%;
+  margin: 2px 0 6px;
+  accent-color: var(--co-accent);
+}
+.co-scenario-slider-note {
+  font-size: 10px;
+  color: var(--co-text-mute);
+  line-height: 1.45;
+}
+
+/* Scenario result delta table (replaces the base quarterly table once a
+ * scenario has been run). */
+.co-modal-table.co-scenario-result tbody tr:first-child td {
+  color: var(--co-text-dim);
+}
+.co-modal-table.co-scenario-result tbody tr:first-child td:first-child {
+  color: var(--co-text-mute);
+  font-weight: 500;
+}
+.co-scenario-delta-row {
+  color: var(--co-text-mute);
+  font-weight: 500;
+}
+.co-scenario-delta.delta-up { color: var(--co-good, #10b981); font-weight: 700; }
+.co-scenario-delta.delta-down { color: var(--co-bad, #ef4444); font-weight: 700; }
+.co-scenario-delta.delta-neutral { color: var(--co-text-mute); font-weight: 500; }
 .co-modal-footer {
   display: flex;
   justify-content: flex-end;

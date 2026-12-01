@@ -2,7 +2,7 @@
 {% block title %}Commodities — Parra Macro{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/commodities.css') }}?v=8">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/commodities.css') }}?v=9">
 {% endblock %}
 
 {% block content %}
@@ -642,7 +642,22 @@
       <div class="co-scenarios ${row.scenarioOrder.length === 3 ? 'three' : ''}" style="padding-top:0;border-top:0;margin-bottom:12px;">
         ${chips}
       </div>
-      ${tableHtml}
+      <div class="co-scenario-builder" id="co-scenario-builder" data-commodity="${escapeHtml(commodityName)}">
+        <div class="co-scenario-builder-header">
+          <h4>Scenario builder</h4>
+          <div class="co-scenario-builder-actions">
+            <button type="button" class="co-scenario-reset" id="co-scenario-reset">Reset</button>
+            <span class="co-scenario-status" id="co-scenario-status"></span>
+          </div>
+        </div>
+        <p class="co-scenario-sub">Move the sliders to shock the underlying model drivers. The forecast table below updates live; everything is client-side and never saved.</p>
+        <div class="co-scenario-sliders" id="co-scenario-sliders">
+          <div class="co-scenario-loading">Loading shock catalogue…</div>
+        </div>
+      </div>
+      <div id="co-modal-table-wrap">
+        ${tableHtml}
+      </div>
     `;
     footer.innerHTML = `
       <button type="button" class="co-full-forecast" data-co-methodology="${escapeHtml(commodityName)}">Methodology &rarr;</button>
@@ -659,8 +674,201 @@
       svgToPng(svg, `parramacro-${slugify(commodityName)}-${today}.png`);
     };
 
+    // Kick off the scenario-builder wiring (async fetch of shocks catalogue).
+    mountScenarioBuilder(commodityName, forecastKeys, row);
+
     overlay.hidden = false;
     document.body.classList.add('co-modal-open');
+  }
+
+  // ── Scenario builder — one slider per model shock ────────────────────
+  // Each commodity has its own catalogue of named shocks (West Africa
+  // harvest shortfall, Yunnan hydro, OPEC+ production, etc) with an
+  // elasticity and quarterly decay. Users move the sliders; we debounce
+  // and POST to /api/forecasts/scenario; the table re-renders.
+
+  const _scenarioState = {
+    commodity: null,
+    forecastKeys: [],
+    baseForecast: null,         // map horizon label → Base value from /api/forecasts
+    shocks: [],                 // catalogue
+    magnitudes: {},             // id → current slider value
+    debounceTimer: null,
+  };
+
+  function mountScenarioBuilder(commodityName, forecastKeys, row) {
+    _scenarioState.commodity = commodityName;
+    _scenarioState.forecastKeys = forecastKeys;
+    _scenarioState.magnitudes = {};
+    // Base forecast from the Base scenario, so the table can show deltas.
+    const scenarios = (row.commodity || {}).scenarios || {};
+    const baseScen = row.scenarioOrder.find(s => s === 'Base' || s === 'Base Case') || row.scenarioOrder[0];
+    _scenarioState.baseForecast = {};
+    forecastKeys.forEach(k => {
+      const v = (scenarios[baseScen] || {})[k];
+      if (typeof v === 'number') _scenarioState.baseForecast[k] = v;
+    });
+
+    const slidersEl = document.getElementById('co-scenario-sliders');
+    fetch('/api/forecasts/shocks/' + encodeURIComponent(commodityName))
+      .then(r => r.ok ? r.json() : Promise.reject(r.status))
+      .then(payload => {
+        const shocks = payload && (payload.shocks || (payload.all || {})[commodityName]) || [];
+        _scenarioState.shocks = shocks;
+        if (!shocks.length) {
+          slidersEl.innerHTML = '<div class="co-scenario-empty">No tunable shocks defined for this commodity yet.</div>';
+          return;
+        }
+        shocks.forEach(s => { _scenarioState.magnitudes[s.id] = s.default; });
+        slidersEl.innerHTML = shocks.map(renderShockSlider).join('');
+        bindSliderHandlers();
+      })
+      .catch(err => {
+        slidersEl.innerHTML = '<div class="co-scenario-empty">Failed to load shocks (' + err + ')</div>';
+      });
+
+    const resetBtn = document.getElementById('co-scenario-reset');
+    if (resetBtn) {
+      resetBtn.onclick = () => {
+        _scenarioState.shocks.forEach(s => {
+          _scenarioState.magnitudes[s.id] = s.default;
+          const input = document.querySelector('input[data-shock-id="' + CSS.escape(s.id) + '"]');
+          const label = document.querySelector('.co-scenario-slider-val[data-shock-id="' + CSS.escape(s.id) + '"]');
+          if (input) input.value = s.default;
+          if (label) label.textContent = fmtShockValue(s.default, s.unit);
+        });
+        runScenarioForecast();
+      };
+    }
+  }
+
+  function renderShockSlider(shock) {
+    const val = _scenarioState.magnitudes[shock.id];
+    return `
+      <div class="co-scenario-slider-row">
+        <div class="co-scenario-slider-meta">
+          <span class="co-scenario-slider-name">${escapeHtml(shock.name)}</span>
+          <span class="co-scenario-slider-val" data-shock-id="${escapeHtml(shock.id)}">${fmtShockValue(val, shock.unit)}</span>
+        </div>
+        <input type="range"
+               data-shock-id="${escapeHtml(shock.id)}"
+               min="${shock.min}" max="${shock.max}" step="${shock.step}"
+               value="${val}" />
+        <div class="co-scenario-slider-note">${escapeHtml(shock.note || '')}</div>
+      </div>
+    `;
+  }
+
+  function fmtShockValue(v, unit) {
+    if (v == null || !Number.isFinite(v)) return '—';
+    const sign = v > 0 ? '+' : '';
+    const shown = Number.isInteger(v) ? v : v.toFixed(2);
+    return sign + shown + (unit ? ' ' + unit : '');
+  }
+
+  function bindSliderHandlers() {
+    document.querySelectorAll('.co-scenario-sliders input[type="range"]').forEach(input => {
+      input.addEventListener('input', (e) => {
+        const id = e.target.getAttribute('data-shock-id');
+        const val = parseFloat(e.target.value);
+        _scenarioState.magnitudes[id] = val;
+        const shock = _scenarioState.shocks.find(s => s.id === id);
+        const label = document.querySelector('.co-scenario-slider-val[data-shock-id="' + CSS.escape(id) + '"]');
+        if (label && shock) label.textContent = fmtShockValue(val, shock.unit);
+        scheduleScenarioRun();
+      });
+    });
+  }
+
+  function scheduleScenarioRun() {
+    if (_scenarioState.debounceTimer) clearTimeout(_scenarioState.debounceTimer);
+    const status = document.getElementById('co-scenario-status');
+    if (status) status.textContent = 'Queued…';
+    _scenarioState.debounceTimer = setTimeout(runScenarioForecast, 350);
+  }
+
+  function runScenarioForecast() {
+    const status = document.getElementById('co-scenario-status');
+    const commodity = _scenarioState.commodity;
+    if (!commodity) return;
+
+    // Build shocks payload, dropping ones at default (minimises surface area
+    // and keeps the model close to its baseline).
+    const shocks = [];
+    _scenarioState.shocks.forEach(s => {
+      const m = _scenarioState.magnitudes[s.id];
+      if (typeof m === 'number' && m !== s.default) {
+        shocks.push({ id: s.id, magnitude: m });
+      }
+    });
+
+    if (status) status.textContent = shocks.length ? 'Running…' : 'Baseline';
+
+    fetch('/api/forecasts/scenario', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ commodity, shocks, driver_shifts: {} }),
+    })
+      .then(r => r.ok ? r.json() : r.json().then(e => Promise.reject(e.error || r.status)))
+      .then(payload => renderScenarioResults(payload, shocks.length))
+      .catch(err => {
+        if (status) status.textContent = 'Error: ' + err;
+      });
+  }
+
+  function renderScenarioResults(payload, shockCount) {
+    const status = document.getElementById('co-scenario-status');
+    const tableWrap = document.getElementById('co-modal-table-wrap');
+    if (!tableWrap) return;
+
+    const fc = payload.forecast || {};
+    const keys = _scenarioState.forecastKeys;
+    // forecast is keyed Q+1..Q+N; align positionally with our forecastKeys
+    const horizonIds = ['Q+1','Q+2','Q+3','Q+4'];
+
+    let html = '<table class="co-modal-table co-scenario-result"><thead><tr>'
+      + '<th>Horizon</th>';
+    keys.forEach(k => { html += '<th>' + escapeHtml(k) + '</th>'; });
+    html += '</tr></thead><tbody>';
+
+    // Row 1: Base (unmodified)
+    html += '<tr><td class="co-modal-scen-base">Base (unmodified)</td>';
+    keys.forEach(k => {
+      const v = _scenarioState.baseForecast[k];
+      html += '<td>' + (typeof v === 'number' ? fmtPrice(v) : '—') + '</td>';
+    });
+    html += '</tr>';
+
+    // Row 2: Scenario median
+    html += '<tr><td><strong>Scenario (your shocks)</strong></td>';
+    keys.forEach((k, i) => {
+      const bucket = fc[horizonIds[i]];
+      const v = bucket && typeof bucket.median === 'number' ? bucket.median : null;
+      html += '<td>' + (typeof v === 'number' ? fmtPrice(v) : '—') + '</td>';
+    });
+    html += '</tr>';
+
+    // Row 3: Delta %
+    html += '<tr><td class="co-scenario-delta-row">Δ vs Base</td>';
+    keys.forEach((k, i) => {
+      const base = _scenarioState.baseForecast[k];
+      const bucket = fc[horizonIds[i]];
+      const v = bucket && typeof bucket.median === 'number' ? bucket.median : null;
+      if (typeof base === 'number' && typeof v === 'number' && base !== 0) {
+        const pct = ((v - base) / Math.abs(base)) * 100;
+        const cls = Math.abs(pct) < 1 ? 'delta-neutral' : (pct > 0 ? 'delta-up' : 'delta-down');
+        const sign = pct >= 0 ? '+' : '';
+        html += '<td class="co-scenario-delta ' + cls + '">' + sign + pct.toFixed(1) + '%</td>';
+      } else {
+        html += '<td>—</td>';
+      }
+    });
+    html += '</tr>';
+
+    html += '</tbody></table>';
+    tableWrap.innerHTML = html;
+
+    if (status) status.textContent = shockCount === 0 ? 'Baseline' : 'Applied';
   }
 
   function closeModal() {
