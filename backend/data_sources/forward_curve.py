@@ -198,13 +198,17 @@ def clear_cache() -> None:
 
 
 # Default per-quarter shrinkage weights (model_weight, curve_weight).
-# The curve dominates at long horizons where the model's drift is least
-# reliable; the model dominates near-term where it has just-released info.
+# Energy forecasts lean heavily on the futures curve because the curve
+# already prices the full set of market views (contango vs. backwardation,
+# geopolitical premium, physical-spread constraints like Brent-WTI). A
+# SARIMAX fit against 10y of daily closes can wander off that curve by $5-10
+# over four quarters, so we weight the curve aggressively — model stays as
+# a "near-term nowcast adjustment" rather than a long-horizon driver.
 DEFAULT_SHRINKAGE: dict[str, tuple[float, float]] = {
-    'Q+1': (0.70, 0.30),
-    'Q+2': (0.55, 0.45),
-    'Q+3': (0.40, 0.60),
-    'Q+4': (0.25, 0.75),
+    'Q+1': (0.40, 0.60),
+    'Q+2': (0.25, 0.75),
+    'Q+3': (0.15, 0.85),
+    'Q+4': (0.10, 0.90),
 }
 
 

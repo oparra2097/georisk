@@ -779,6 +779,52 @@ def _build_scenario_forecasts(name, actual_data, time_ctx, group_name):
     return scenarios, source, forward_curve, long_run_trend
 
 
+# Historical Brent-WTI spread has averaged ~$2-5/bbl since 2015 (ranges
+# $-3 to $10 during 2020-24). We enforce a $2 floor as a conservative
+# "Brent is at least as expensive as WTI" constraint; the forward curve
+# supplies the actual market premium when it's larger than that.
+BRENT_WTI_MIN_PREMIUM = 2.0
+
+
+def _enforce_brent_wti_spread(groups: dict) -> None:
+    """Ensure Brent >= WTI + BRENT_WTI_MIN_PREMIUM on every scenario/horizon.
+
+    Independent SARIMAX fits on WTI and Brent can produce an unphysical
+    Brent-below-WTI sign when the SARIMAX noise is larger than the
+    curve-side correction. This post-pass lifts any offending Brent value
+    to the floor. Operates in-place on the groups dict.
+    """
+    oil_group = groups.get('Oil & Gas')
+    if not oil_group:
+        return
+    commodities = oil_group.get('commodities') or {}
+    wti = commodities.get('WTI Crude') or {}
+    brent = commodities.get('Brent Crude') or {}
+    wti_scenarios = wti.get('scenarios') or {}
+    brent_scenarios = brent.get('scenarios') or {}
+    if not wti_scenarios or not brent_scenarios:
+        return
+
+    corrections = 0
+    for scenario, brent_row in brent_scenarios.items():
+        if scenario == 'Actual':
+            continue
+        wti_row = wti_scenarios.get(scenario) or {}
+        for label, brent_v in list(brent_row.items()):
+            wti_v = wti_row.get(label)
+            if not isinstance(brent_v, (int, float)) or not isinstance(wti_v, (int, float)):
+                continue
+            floor = wti_v + BRENT_WTI_MIN_PREMIUM
+            if brent_v < floor:
+                brent_row[label] = round(float(floor), 2)
+                corrections += 1
+    if corrections:
+        logger.info(
+            f'Brent-WTI spread floor applied to {corrections} cell(s) '
+            f'(floor = WTI + ${BRENT_WTI_MIN_PREMIUM}/bbl)'
+        )
+
+
 def _fetch_forecasts():
     """Build complete dynamic forecast dataset."""
     try:
@@ -836,6 +882,16 @@ def _fetch_forecasts():
 
         if not groups:
             return None
+
+        # Enforce Brent >= WTI + minimum premium across every scenario and
+        # horizon. Independent per-commodity SARIMAX fits can produce the
+        # unphysical "Brent < WTI" sign (Brent is lighter and sweeter than
+        # WTI's benchmark, and trades at a premium historically). The
+        # forward curve carries the actual market spread, but when model
+        # noise on the WTI side dominates near-term, Brent can end up
+        # below. We lift Brent to WTI + BRENT_WTI_MIN_PREMIUM whenever
+        # that happens, keeping the scenario rank intact.
+        _enforce_brent_wti_spread(groups)
 
         # Add group commodity colors
         for group_name, group_data in groups.items():
