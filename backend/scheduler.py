@@ -111,55 +111,32 @@ def init_scheduler(app):
     )
     logger.info("Commodity model monthly refit scheduled (1st of month, 07:00 UTC).")
 
-    # Job 4b: Daily AI commentary refresh (incremental). Commentary only
-    # regenerates when inputs materially change, so a daily tick is cheap
-    # and keeps the feed current between monthly refits — e.g. after a
-    # consensus.yaml update or a late-week spot move.
-    def _refresh_commodity_commentary_daily():
+    # Job 4b: Weekly AI commentary refresh (incremental). Narratives don't
+    # need daily touch-ups — the underlying forecast refits monthly, and
+    # weekly keeps the feed fresh between those refits without racking up
+    # LLM calls. Fires every Monday at 08:15 UTC.
+    def _refresh_commodity_commentary_weekly():
         try:
             from backend import commodity_commentary
             commodity_commentary.refresh_all(force=False)
         except Exception as e:
-            logger.error(f"Daily commentary refresh failed: {e}")
+            logger.error(f"Weekly commentary refresh failed: {e}")
 
     scheduler.add_job(
-        func=_refresh_commodity_commentary_daily,
+        func=_refresh_commodity_commentary_weekly,
         trigger='cron',
-        hour=8, minute=15,
+        day_of_week='mon', hour=8, minute=15,
         id='refresh_commodity_commentary',
         replace_existing=True,
         max_instances=1,
     )
-    logger.info("Commodity commentary daily refresh scheduled (08:15 UTC).")
+    logger.info("Commodity commentary weekly refresh scheduled (Mon 08:15 UTC).")
 
-    # Job 4c: One-shot commentary warm-up ~90s after boot.
-    # On a fresh container (first deploy, cold boot) the commentary cache is
-    # often empty. The daily cron doesn't fire until 08:15 UTC, so viewers
-    # hitting /commodities right after a deploy would see an empty Desk
-    # Notes section until then. A short delayed one-shot — not at import,
-    # so the request serving path isn't blocked — populates the cache for
-    # any commodity whose context hasn't been generated yet.
-    def _commentary_warmup():
-        try:
-            from backend import commodity_commentary
-            summary = commodity_commentary.refresh_all(force=False)
-            logger.info(
-                f"Commodity commentary warm-up: ok={len(summary.get('ok', []))} "
-                f"failed={len(summary.get('failed', []))} skipped={len(summary.get('skipped', []))}"
-            )
-        except Exception as e:
-            logger.error(f"Commodity commentary warm-up failed: {e}")
-
-    from datetime import datetime, timedelta, timezone
-    scheduler.add_job(
-        func=_commentary_warmup,
-        trigger='date',
-        run_date=datetime.now(timezone.utc) + timedelta(seconds=90),
-        id='commentary_warmup',
-        replace_existing=True,
-        max_instances=1,
-    )
-    logger.info("Commodity commentary one-shot warm-up scheduled (+90s from boot).")
+    # One-shot warm-up removed. Commentary is now intentionally a slow-
+    # moving feed: monthly on refit (Job 4 above) and weekly otherwise.
+    # First boot after a fresh deploy: the cache may be stale until the
+    # next Monday tick. That's deliberate — we don't want every container
+    # restart to trigger 13 LLM calls.
 
     # Job 5: GDP nowcast refresh every 6 hours
     # Use the dynamic resolver — Config.FRED_API_KEY is frozen at import
