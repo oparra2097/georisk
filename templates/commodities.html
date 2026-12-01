@@ -2,7 +2,7 @@
 {% block title %}Commodities — Parra Macro{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/commodities.css') }}?v=6">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/commodities.css') }}?v=7">
 {% endblock %}
 
 {% block content %}
@@ -308,8 +308,8 @@
           ${chips}
         </div>
         <div class="co-links">
-          <a href="/data/commodities/forecast-${groupSlug(row.group)}" class="co-full-forecast">View full forecast &rarr;</a>
-          <a href="#methodology" class="co-load-methodology" data-commodity="${slug}">Methodology</a>
+          <button type="button" class="co-full-forecast" data-co-action="expand" data-co-commodity="${safeName}">View full forecast &rarr;</button>
+          <button type="button" class="co-load-methodology" data-co-commodity="${safeName}" data-commodity="${slug}">Methodology</button>
         </div>
       </div>
     `;
@@ -587,7 +587,7 @@
       ${tableHtml}
     `;
     footer.innerHTML = `
-      <a href="/data/commodities/forecast-${groupSlug(row.group)}" class="co-full-forecast">View full forecast &rarr;</a>
+      <button type="button" class="co-full-forecast" data-co-methodology="${escapeHtml(commodityName)}">Methodology &rarr;</button>
     `;
 
     // Wire the modal toolbar CSV/PNG to this commodity
@@ -896,20 +896,94 @@
       .replace(/"/g, '&quot;').replace(/'/g, '&#039;');
   }
 
-  // Methodology drawer — served by /api/forecasts/methodology/<commodity>.
-  document.addEventListener('click', (e) => {
-    const btn = e.target.closest('.co-load-methodology');
-    if (!btn) return;
-    e.preventDefault();
-    const commodity = btn.dataset.commodity;
+  // Minimal markdown renderer — headers, bullets, bold, italic, inline code,
+  // blockquotes, horizontal rules, links. Sufficient for our white papers.
+  function coRenderMarkdown(md) {
+    const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const inline = (s) => esc(s)
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/\*([^*]+)\*/g, '<em>$1</em>')
+      .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+    const lines = String(md).replace(/\r\n/g, '\n').split('\n');
+    const out = []; let inList = false; let inQuote = false; let para = [];
+    const flushPara = () => { if (para.length) { out.push('<p>' + inline(para.join(' ')) + '</p>'); para = []; } };
+    const closeList = () => { if (inList) { out.push('</ul>'); inList = false; } };
+    const closeQuote = () => { if (inQuote) { out.push('</blockquote>'); inQuote = false; } };
+    for (const raw of lines) {
+      const line = raw.replace(/\s+$/, '');
+      if (!line.trim()) { flushPara(); closeList(); closeQuote(); continue; }
+      let m;
+      if ((m = line.match(/^(#{1,6})\s+(.+)$/))) {
+        flushPara(); closeList(); closeQuote();
+        const level = m[1].length;
+        out.push('<h' + level + '>' + inline(m[2]) + '</h' + level + '>');
+        continue;
+      }
+      if (/^(---|\*\*\*|___)$/.test(line.trim())) {
+        flushPara(); closeList(); closeQuote();
+        out.push('<hr>'); continue;
+      }
+      if ((m = line.match(/^\s*[-*]\s+(.+)$/))) {
+        flushPara(); closeQuote();
+        if (!inList) { out.push('<ul>'); inList = true; }
+        out.push('<li>' + inline(m[1]) + '</li>');
+        continue;
+      }
+      if ((m = line.match(/^\s*>\s?(.*)$/))) {
+        flushPara(); closeList();
+        if (!inQuote) { out.push('<blockquote>'); inQuote = true; }
+        out.push(inline(m[1] || '')); continue;
+      }
+      para.push(line.trim());
+    }
+    flushPara(); closeList(); closeQuote();
+    return out.join('\n');
+  }
+
+  // Methodology drawer — fetches /api/forecasts/methodology/<slug_or_name>
+  // (the backend now accepts both), parses the JSON envelope, and renders
+  // the markdown body into the drawer below the grid.
+  function loadMethodology(commodityNameOrSlug) {
     const wrap = document.getElementById('co-methodology-content');
     const details = document.querySelector('.co-methodology');
-    wrap.textContent = 'Loading…';
+    if (!wrap || !details) return;
+    wrap.innerHTML = '<em>Loading methodology…</em>';
     details.setAttribute('open', '');
-    fetch(`/api/forecasts/methodology/${commodity}`)
-      .then((r) => (r.ok ? r.text() : Promise.reject(r.status)))
-      .then((md) => { wrap.textContent = md; })
-      .catch(() => { wrap.textContent = 'No methodology doc for this commodity yet.'; });
+    details.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    fetch('/api/forecasts/methodology/' + encodeURIComponent(commodityNameOrSlug))
+      .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+      .then((payload) => {
+        const md = (payload && payload.markdown) || '';
+        if (!md) {
+          wrap.innerHTML = '<em>No methodology document available.</em>';
+          return;
+        }
+        wrap.innerHTML = '<div class="co-methodology-rendered">' + coRenderMarkdown(md) + '</div>';
+      })
+      .catch((status) => {
+        wrap.innerHTML = '<em>Methodology not available (' + status + ').</em>';
+      });
+  }
+
+  // Delegated click handler for Methodology buttons on the cards and
+  // inside the expand modal footer.
+  document.addEventListener('click', (e) => {
+    const cardBtn = e.target.closest('.co-load-methodology');
+    if (cardBtn) {
+      e.preventDefault();
+      // Prefer the display name (new attribute) and fall back to the slug
+      // for any cached markup that only carries data-commodity.
+      const name = cardBtn.getAttribute('data-co-commodity') || cardBtn.getAttribute('data-commodity');
+      loadMethodology(name);
+      return;
+    }
+    const modalBtn = e.target.closest('[data-co-methodology]');
+    if (modalBtn) {
+      e.preventDefault();
+      closeModal();
+      loadMethodology(modalBtn.getAttribute('data-co-methodology'));
+    }
   });
 </script>
 {% endblock %}

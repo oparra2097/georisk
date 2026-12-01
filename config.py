@@ -19,7 +19,7 @@ class Config:
     ACLED_EMAIL = os.environ.get('ACLED_EMAIL', '')
     ACLED_PASSWORD = os.environ.get('ACLED_PASSWORD', '')
     ANTHROPIC_API_KEY = os.environ.get('ANTHROPIC_API_KEY', '')
-    ANTHROPIC_MODEL = 'claude-sonnet-4-20250514'
+    ANTHROPIC_MODEL = 'claude-sonnet-5-5'
     FRED_API_KEY = os.environ.get('FRED_API_KEY', '')
 
     # --- Email verification (Gmail SMTP) ---

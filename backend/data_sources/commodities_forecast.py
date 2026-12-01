@@ -148,10 +148,16 @@ SCENARIO_TARGETS = {
     # Bear = bumper harvest, oversupply depresses prices
     # Bull = drought in key regions, supply shock, export restrictions
     # ═══════════════════════════════════════════════════════════════════════════
+    # El Niño-adjusted ladder (Dec 2026 vintage). CPC had El Niño at ~81%
+    # probability for Q1-Q2 2027; Ivory Coast + Ghana (~60% of world supply)
+    # harvest through March, so an ENSO shock in Q1 feeds Q2/Q3 tightness
+    # before the next crop. Base holds the recent $5-6K range into 2027
+    # rather than mean-reverting to pre-2024 levels; Bull captures a
+    # repeat of the 2024 black-pod + Harmattan drought regime.
     'Cocoa': {
-        'Bear':  {'Q1': 2650, 'Q2': 2780, 'Q3': 2590, 'Q4': 2690},
-        'Base':  {'Q1': 3050, 'Q2': 3065, 'Q3': 3000, 'Q4': 3100},
-        'Bull':  {'Q1': 4100, 'Q2': 3475, 'Q3': 3790, 'Q4': 3950},
+        'Bear':  {'Q1': 4100, 'Q2': 3850, 'Q3': 3600, 'Q4': 3400},
+        'Base':  {'Q1': 5300, 'Q2': 5450, 'Q3': 5200, 'Q4': 4900},
+        'Bull':  {'Q1': 7200, 'Q2': 7800, 'Q3': 8400, 'Q4': 7900},
     },
     'Wheat': {
         'Bear':  {'Q1': 535, 'Q2': 555, 'Q3': 530, 'Q4': 545},
@@ -528,6 +534,18 @@ _SCENARIO_TO_PERCENTILE = {
 }
 
 
+# Commodities where the SARIMAX+GARCH output is known to under-weight an
+# ongoing structural shift (e.g. an active ENSO regime) that our hardcoded
+# SCENARIO_TARGETS block already encodes by hand. For these we skip the
+# model and let the operator-maintained ladder take over directly.
+FORCE_HARDCODED = {
+    # Dec 2026: El Niño ~81% CPC probability through Q1-Q2 2027. The model
+    # was reverting Cocoa toward pre-2024 means, missing the ENSO drought
+    # premium Ivory Coast + Ghana will feed into the 2026/27 harvest.
+    'Cocoa',
+}
+
+
 def _model_targets_for_commodity(name, group_name, forecast_quarters,
                                   qtd_mean=None, days_elapsed=0, days_in_quarter=90):
     """
@@ -542,6 +560,10 @@ def _model_targets_for_commodity(name, group_name, forecast_quarters,
         quarter (``'Q3'`` etc.) so the API can plot it alongside the
         scenario rows without further translation.
     """
+    # Short-circuit: analyst-pinned commodities skip the model entirely.
+    if name in FORCE_HARDCODED:
+        return None, None, None, None
+
     try:
         from backend.data_sources import commodity_models
     except Exception as e:

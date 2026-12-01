@@ -632,21 +632,41 @@ body.co-modal-open {
   border: 1px solid var(--co-border);
   transition: background .1s, color .1s, border-color .1s;
 }
-.co-links a:hover {
+.co-links a:hover,
+.co-links button.co-full-forecast:hover,
+.co-links button.co-load-methodology:hover {
   background: var(--co-accent);
   color: var(--ink-strong);
   border-color: var(--co-accent);
 }
 
+/* Shared button reset so .co-full-forecast and .co-load-methodology on the
+ * cards (now buttons instead of anchors) match the anchor style. */
+.co-links button.co-full-forecast,
+.co-links button.co-load-methodology {
+  font-size: 11px;
+  padding: 4px 10px;
+  border-radius: 4px;
+  background: var(--co-surface-2);
+  color: var(--co-text-dim);
+  font-weight: 600;
+  border: 1px solid var(--co-border);
+  cursor: pointer;
+  font-family: inherit;
+  transition: background .1s, color .1s, border-color .1s;
+}
+
 /* Promote "View full forecast" so the user sees the primary CTA on the card */
-.co-links a.co-full-forecast {
+.co-links a.co-full-forecast,
+.co-links button.co-full-forecast {
   background: color-mix(in srgb, var(--co-accent) 15%, transparent);
   color: var(--co-accent);
   border-color: color-mix(in srgb, var(--co-accent) 40%, transparent);
   flex: 1;
   text-align: center;
 }
-.co-links a.co-full-forecast:hover {
+.co-links a.co-full-forecast:hover,
+.co-links button.co-full-forecast:hover {
   background: var(--co-accent);
   color: var(--ink-strong, #fff);
 }
@@ -679,10 +699,9 @@ body.co-modal-open {
   padding-bottom: 10px;
 }
 .co-methodology .content {
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.6;
   color: var(--co-text-dim);
-  white-space: pre-wrap;
 }
 .co-methodology .content code {
   background: var(--co-surface);
@@ -690,4 +709,50 @@ body.co-modal-open {
   padding: 1px 6px;
   border-radius: 3px;
   font-size: 11px;
+}
+
+/* Rendered-markdown inside the methodology drawer — headings, lists,
+ * blockquotes, horizontal rules. Scope under .co-methodology-rendered so
+ * these only affect the white-paper HTML. */
+.co-methodology-rendered h1,
+.co-methodology-rendered h2,
+.co-methodology-rendered h3,
+.co-methodology-rendered h4 {
+  color: var(--co-text);
+  margin: 18px 0 8px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.co-methodology-rendered h1 { font-size: 18px; }
+.co-methodology-rendered h2 { font-size: 15px; }
+.co-methodology-rendered h3 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--co-text-mute); }
+.co-methodology-rendered h4 { font-size: 12px; }
+.co-methodology-rendered p { margin: 0 0 10px; }
+.co-methodology-rendered ul { margin: 0 0 10px; padding-left: 20px; }
+.co-methodology-rendered li { margin-bottom: 3px; }
+.co-methodology-rendered blockquote {
+  border-left: 3px solid var(--co-accent);
+  margin: 10px 0;
+  padding: 2px 12px;
+  color: var(--co-text-mute);
+  background: color-mix(in srgb, var(--co-accent) 5%, transparent);
+}
+.co-methodology-rendered hr {
+  border: none;
+  border-top: 1px solid var(--co-border);
+  margin: 16px 0;
+}
+.co-methodology-rendered a {
+  color: var(--co-accent);
+  text-decoration: underline;
+}
+.co-methodology-rendered strong { color: var(--co-text); font-weight: 700; }
+.co-methodology-rendered em { font-style: italic; }
+.co-methodology-rendered code {
+  background: var(--co-surface);
+  color: var(--co-accent);
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
 }
