@@ -20,6 +20,12 @@ data/*
 !data/sovereign_bond_yields.csv
 !data/structural_risk_overlay.csv
 
+# Model benchmark data (Tellimer extension PDs + head-to-head reports
+# produced by scripts/compare_vs_tellimer.py and the backtest_vs_tellimer
+# GH Actions workflow).
+!data/benchmarks/
+!data/benchmarks/**
+
 # GH Actions refresh_cache workflow commits pre-computed model outputs
 # here so Flask cold-boots with warm caches. Layout matches _cache.py:
 # data/cache/<namespace>_cache/<key>.json
