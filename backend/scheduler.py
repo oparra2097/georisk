@@ -132,11 +132,41 @@ def init_scheduler(app):
     )
     logger.info("Commodity commentary weekly refresh scheduled (Mon 08:15 UTC).")
 
-    # One-shot warm-up removed. Commentary is now intentionally a slow-
-    # moving feed: monthly on refit (Job 4 above) and weekly otherwise.
-    # First boot after a fresh deploy: the cache may be stale until the
-    # next Monday tick. That's deliberate — we don't want every container
-    # restart to trigger 13 LLM calls.
+    # Job 4c: Cold-start fill — one-shot, only runs if the commentary cache
+    # is completely empty. Prevents a fresh deploy (or wiped cache) from
+    # showing empty Desk Notes until next Monday. On a normal boot the
+    # cache dir is already populated and this job logs "skipped" without
+    # calling the LLM.
+    def _commentary_cold_start_fill():
+        try:
+            import os as _os
+            from backend import commodity_commentary
+            cache_files = [
+                f for f in _os.listdir(commodity_commentary.CACHE_DIR)
+                if f.endswith('.json') and not f.startswith('.')
+            ] if _os.path.isdir(commodity_commentary.CACHE_DIR) else []
+            if cache_files:
+                logger.info(f"Commentary cold-start fill: cache has {len(cache_files)} entries — skipping")
+                return
+            logger.info("Commentary cold-start fill: cache empty, populating…")
+            summary = commodity_commentary.refresh_all(force=False)
+            logger.info(
+                f"Commentary cold-start fill: ok={len(summary.get('ok', []))} "
+                f"failed={len(summary.get('failed', []))} skipped={len(summary.get('skipped', []))}"
+            )
+        except Exception as e:
+            logger.error(f"Commentary cold-start fill failed: {e}")
+
+    from datetime import datetime, timedelta, timezone
+    scheduler.add_job(
+        func=_commentary_cold_start_fill,
+        trigger='date',
+        run_date=datetime.now(timezone.utc) + timedelta(seconds=120),
+        id='commentary_cold_start_fill',
+        replace_existing=True,
+        max_instances=1,
+    )
+    logger.info("Commodity commentary cold-start fill scheduled (+120s from boot, empty-cache only).")
 
     # Job 5: GDP nowcast refresh every 6 hours
     # Use the dynamic resolver — Config.FRED_API_KEY is frozen at import

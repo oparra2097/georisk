@@ -35,7 +35,7 @@
     <header class="co-commentary-header">
       <div>
         <h2 class="co-commentary-title">Desk notes</h2>
-        <p class="co-commentary-sub">AI-generated per-commodity thesis + risks, anchored on our forecast and the Street consensus. Refreshed daily and on every monthly model refit.</p>
+        <p class="co-commentary-sub">AI-generated per-commodity thesis + risks, anchored on our forecast and the Street consensus. Refreshed weekly (Monday 08:15 UTC) and on every monthly model refit.</p>
       </div>
       <div class="co-commentary-meta" id="co-commentary-meta"></div>
     </header>
@@ -112,7 +112,7 @@
         if (!names.length) {
           grid.innerHTML = `
             <div class="co-empty">
-              No desk notes cached yet. ${payload.has_api_key ? 'The scheduler will populate them on its next tick (08:15 UTC daily) — or an admin can POST /api/forecasts/commentary/&lt;commodity&gt;/refresh to kick one off manually.' : 'Commentary requires ANTHROPIC_API_KEY in the environment.'}
+              No desk notes cached yet. ${payload.has_api_key ? 'Fresh deploy — the cold-start fill job runs ~2 minutes after boot and will populate this section. Reload in a moment.' : 'Commentary requires ANTHROPIC_API_KEY in the environment.'}
             </div>`;
           return;
         }
