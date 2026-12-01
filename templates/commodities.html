@@ -2,7 +2,7 @@
 {% block title %}Commodities — Parra Macro{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/commodities.css') }}?v=9">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/commodities.css') }}?v=10">
 {% endblock %}
 
 {% block content %}
@@ -1041,11 +1041,16 @@
       const d = 'M ' + seq.map(p => `${p.x} ${p.y}`).join(' L ');
       const color = scenarioColorsMap[sn] || scenarioBaseColor(sn);
       const sClass = sceneChipClass(sn);
-      // Endpoint label — value at last forecast horizon
+      // Endpoint label — the FY 2027 annual average (matches the number
+      // under the scenario chip exactly). The dashed line itself still
+      // draws through the 4 quarterly values, but the label at the tip
+      // echoes the card total so the chart and the chip never disagree.
       const last = seq[seq.length - 1];
-      const lastVal = forecastVals[forecastVals.length - 1];
-      const lastLabel = typeof lastVal === 'number'
-        ? `<text x="${last.x + 4}" y="${last.y + 3}" class="co-mini-endlabel" fill="${color}">${fmtPrice(lastVal)}</text>`
+      const labelVal = (typeof s.FY2 === 'number' && Number.isFinite(s.FY2))
+        ? s.FY2
+        : forecastVals[forecastVals.length - 1];
+      const lastLabel = typeof labelVal === 'number'
+        ? `<text x="${last.x + 4}" y="${last.y + 3}" class="co-mini-endlabel" fill="${color}">${fmtPrice(labelVal)}</text>`
         : '';
       return `<path d="${d}" fill="none" stroke="${color}" stroke-width="1.6" stroke-dasharray="3,2.5" class="co-mini-scen-${sClass}" />` + lastLabel;
     }).join('');
