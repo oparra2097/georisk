@@ -378,6 +378,19 @@ def _empty_result():
 
 # ── Core Fetch Logic ─────────────────────────────────────────────────────────
 
+# When the batch yf.download misses a commodity (yfinance is flaky on some
+# agri / metals futures and periodically drops entire columns), fall back
+# to these alternate tickers via a per-ticker Ticker().history() call.
+FALLBACK_TICKERS = {
+    'KC=F':  ['KC=F', 'JO'],          # Coffee: ICE Coffee C → iPath Bloomberg Coffee ETN
+    'ALI=F': ['ALI=F', 'JJU'],        # Aluminum: CME LH Alum → iPath Aluminum ETN
+    'ZW=F':  ['ZW=F', 'WEAT'],        # Wheat: CBOT → Teucrium Wheat Fund
+    'ZS=F':  ['ZS=F', 'SOYB'],        # Soybeans: CBOT → Teucrium Soybean Fund
+    'CC=F':  ['CC=F', 'NIB'],         # Cocoa: ICE → iPath Cocoa ETN
+    'TTF=F': ['TTF=F'],               # TTF Gas: no good ETN equivalent
+}
+
+
 def _extract_series(data, ticker, num_tickers):
     """Extract a single ticker's Close series from yfinance multi-download."""
     try:
@@ -388,6 +401,38 @@ def _extract_series(data, ticker, num_tickers):
         return series if len(series) > 0 else None
     except Exception:
         return None
+
+
+def _fetch_fallback_series(primary_ticker, start, end):
+    """Single-ticker retry when the batch call returned no data for a commodity.
+
+    Tries each fallback ticker in order (primary first) via
+    ``yf.Ticker(t).history(...)``, which has a different code path than
+    ``yf.download`` and sometimes succeeds when the batch didn't.
+    """
+    import yfinance as yf
+
+    candidates = FALLBACK_TICKERS.get(primary_ticker, [primary_ticker])
+    for cand in candidates:
+        try:
+            df = yf.Ticker(cand).history(
+                start=start.isoformat(),
+                end=end.isoformat(),
+                auto_adjust=True,
+            )
+            if df is None or df.empty or 'Close' not in df.columns:
+                continue
+            series = df['Close'].dropna()
+            if len(series) > 0:
+                if cand != primary_ticker:
+                    logger.warning(
+                        f"Coffee-style fallback hit for {primary_ticker}: "
+                        f"using {cand} instead ({len(series)} points)"
+                    )
+                return series
+        except Exception as e:
+            logger.debug(f"fallback {cand} for {primary_ticker} crashed: {e}")
+    return None
 
 
 def _fetch_all_data(time_ctx):
@@ -439,6 +484,16 @@ def _fetch_all_data(time_ctx):
 
     for name, (ticker, unit, group) in COMMODITIES.items():
         series = _extract_series(data, ticker, len(tickers))
+
+        # Before giving up, try a per-ticker Ticker().history() call with
+        # alternate ETN tickers. yfinance's batch download periodically
+        # drops individual commodity columns (Coffee especially); the
+        # single-ticker code path has different retry/caching behaviour
+        # and often succeeds when the batch didn't.
+        if series is None:
+            series = _fetch_fallback_series(
+                ticker, hist_start, today + timedelta(days=1)
+            )
 
         # Resilient path: if yfinance returned nothing for this ticker
         # (common for newer / thinly traded contracts like ALI=F),

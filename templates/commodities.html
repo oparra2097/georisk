@@ -2,7 +2,7 @@
 {% block title %}Commodities — Parra Macro{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/commodities.css') }}?v=7">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/commodities.css') }}?v=8">
 {% endblock %}
 
 {% block content %}
@@ -45,11 +45,69 @@
   </section>
 
   <details class="co-methodology">
-    <summary>Methodology overview</summary>
+    <summary>How are these forecasts produced?</summary>
     <div class="content" id="co-methodology-content">
-      Load a specific commodity's methodology by clicking a card above. Each
-      forecast documents its data sources, drivers, model choices, and known
-      caveats. Files live under <code>docs/commodities/*.md</code>.
+      <div class="co-methodology-rendered">
+        <p><strong>Short answer: it&rsquo;s a model, not a view.</strong> Each
+        commodity gets its own statistical fit refit monthly, then anchored to
+        market signals and overlaid with scenario shocks.</p>
+
+        <h3>Stack</h3>
+        <ol>
+          <li><strong>Historical pull</strong> &mdash; 10 years of daily closes
+          from yfinance (futures tickers like <code>CL=F</code>, <code>GC=F</code>);
+          aggregated to quarterly averages.</li>
+          <li><strong>SARIMAX(1,0,1) + GARCH(1,1)</strong> &mdash; the core
+          per-commodity fit. SARIMAX captures mean reversion and seasonality on
+          the price series itself; GARCH models the volatility clustering so the
+          scenario bands reflect realised vol, not a flat assumption. Exogenous
+          drivers vary per commodity (DXY, 10Y real yields, S&amp;P 500,
+          Geopolitical Risk Index, ENSO ONI, USDA WASDE ending stocks,
+          cross-commodity energy proxies).</li>
+          <li><strong>Forward-curve shrinkage</strong> (energy) &mdash; blends
+          the model output toward the futures curve at horizon weights that rise
+          with horizon (Q+1 30% curve &rarr; Q+4 75%).</li>
+          <li><strong>Long-run trend anchor</strong> (metals) &mdash; shrinks
+          long-horizon forecasts toward the 15-20 year CAGR trend line so
+          structural secular moves aren&rsquo;t fought by the short-horizon fit.</li>
+          <li><strong>VECM</strong> (oil) &mdash; cointegrating vector error
+          correction on WTI&harr;Brent keeps the pair-spread consistent with
+          long-run equilibrium.</li>
+          <li><strong>Scenario shocks</strong> &mdash; a per-commodity catalogue
+          of elasticity-based shocks (West Africa harvest shortfall, Yunnan
+          hydro, Strait of Hormuz, OPEC+ discipline, etc.) with geometric
+          per-quarter decay.</li>
+        </ol>
+
+        <h3>Scenarios</h3>
+        <ul>
+          <li><strong>Oil &amp; Gas</strong> &mdash; Base Case (70%) /
+          Severe Case (20%) / Worst Case (10%) &mdash; directional, geopolitical
+          escalation gradient</li>
+          <li><strong>Agriculture &amp; Metals</strong> &mdash; Bear (25%) /
+          Base (50%) / Bull (25%) &mdash; symmetric around the median using
+          percentile draws from the posterior</li>
+        </ul>
+
+        <h3>Analyst overrides</h3>
+        <p>Where a known structural regime shift is obviously underweighted by
+        the fit (e.g. El Ni&ntilde;o drought risk for Cocoa), we pin the forecast to
+        an operator-maintained ladder via a <code>FORCE_HARDCODED</code> flag
+        and surface it on the card. The commentary feed then picks up the
+        hint and reflects it in the thesis.</p>
+
+        <h3>Freshness</h3>
+        <ul>
+          <li>Spot prices: live from yfinance per request (24h HTTP cache)</li>
+          <li>Model refit: monthly, 1st of the month 07:00 UTC</li>
+          <li>Desk Notes (AI commentary): weekly, Mondays 08:15 UTC</li>
+          <li>Consensus: <code>data/consensus.yaml</code>, updated by hand from
+          published bank research</li>
+        </ul>
+
+        <p>For the per-commodity white paper (drivers, backtest, caveats),
+        click <strong>Methodology</strong> on any card above.</p>
+      </div>
     </div>
   </details>
 

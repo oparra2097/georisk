@@ -35,7 +35,25 @@ os.makedirs(CACHE_DIR, exist_ok=True)
 
 # Bump when the prompt / schema / model changes so previously cached entries
 # (including failure records) are regenerated instead of served stale.
-COMMENTARY_SCHEMA = 2
+COMMENTARY_SCHEMA = 3
+
+# Analyst-maintained narrative hints per commodity. These are passed to the
+# LLM alongside the quantitative context so the generated notes reflect
+# specific macro factors the model may miss. Add here when a theme should
+# surface in the Desk Notes for a specific commodity.
+NARRATIVE_HINTS = {
+    'Gold': (
+        "Factors to weigh: (1) Russia has been reported to be offloading "
+        "gold reserves into the market to fund the fiscal deficit, adding "
+        "incremental supply. (2) China's PBoC gold-buying pace has slowed "
+        "vs 2024-25; retail / Shanghai Gold Exchange premiums softening. "
+        "(3) In sharp equity drawdowns, systematic funds and risk-parity "
+        "portfolios often liquidate gold to meet margin calls, so an S&P "
+        "correction can briefly pull gold DOWN before the safe-haven bid "
+        "returns. Address at least one of these if it meaningfully affects "
+        "the thesis or risk framing."
+    ),
+}
 
 # Automated commentary is a worker/batch use case — one shot per commodity per
 # day. We use the current-generation Sonnet (cheaper than Opus and sufficient
@@ -193,6 +211,7 @@ def _build_context(commodity: str) -> Optional[dict]:
         'unit': commodity_data.get('unit'),
         'ticker': commodity_data.get('ticker'),
         'latest_close': commodity_data.get('latest_close'),
+        'narrative_hint': NARRATIVE_HINTS.get(commodity, ''),
         'base_scenario': base_scenario,
         'our_forecast_base': our_forecast,
         'scenario_band': {
@@ -225,6 +244,7 @@ def _context_key(ctx: dict) -> str:
         'our_forecast': ctx.get('our_forecast_base'),
         'consensus_medians': ctx.get('consensus_medians'),
         'latest_close': ctx.get('latest_close'),
+        'narrative_hint': ctx.get('narrative_hint', ''),
         'model_refit_date': (ctx.get('model_refit_date') or '')[:10],
     }
     return json.dumps(probe, sort_keys=True)
@@ -273,6 +293,10 @@ def _format_context_for_claude(ctx: dict) -> str:
     if ctx.get('recent_historical'):
         pairs = ', '.join(f"{p['label']}={p['avg_price']}" for p in ctx['recent_historical'])
         lines.append(f"Last 4 quarterly averages: {pairs}")
+    if ctx.get('narrative_hint'):
+        lines.append('')
+        lines.append('Analyst hints (weigh these alongside the numbers):')
+        lines.append('  ' + ctx['narrative_hint'])
     lines.append('')
 
     lines.append(f"Our Base-scenario forecast ({ctx.get('base_scenario')}) per quarter:")
