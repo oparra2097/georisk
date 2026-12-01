@@ -25,8 +25,10 @@ jobs:
     timeout-minutes: 8
     steps:
       # Also a latency probe: one line per URL in the job log,
-      #   TIMING <status> ttfb=<s> total=<s> <url>
-      # (ttfb = time to first byte, i.e. server processing time).
+      #   TIMING <status> ttfb=<s> total=<s> redirects=<n> <url> -> <final url>
+      # (ttfb = time to first byte of the final page). Follows redirects:
+      # parramacro.com answers with a 301, and timing only that told us
+      # nothing about the app.
       - name: Ping pages and record response times
         run: |
           for target in \
@@ -37,8 +39,8 @@ jobs:
             https://parramacro.com/api/markets \
             https://parramacro.com/api/macro/vitals \
             https://parramacro.com/api/releases/us ; do
-            out=$(curl -sS -o /dev/null --max-time 60 \
-                  -w "%{http_code} ttfb=%{time_starttransfer} total=%{time_total}" \
-                  "$target" 2>/dev/null) || out="000 ttfb=- total=timeout"
-            echo "TIMING $out $target"
+            out=$(curl -sS -L -o /dev/null --max-time 60 \
+                  -w "%{http_code} ttfb=%{time_starttransfer} total=%{time_total} redirects=%{num_redirects} $target -> %{url_effective}" \
+                  "$target" 2>/dev/null) || out="000 ttfb=- total=timeout $target"
+            echo "TIMING $out"
           done
