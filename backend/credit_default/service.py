@@ -46,17 +46,31 @@ def _enrich_with_agencies(scored: Dict) -> Dict:
             continue
         c['agency'] = a
 
-        # ── Agency-anchor pull DISABLED ──
-        # Pure model output is the headline. The pull was hiding model
-        # biases rather than fixing them (notably the SSA
-        # region_default_rate contamination that made Togo / Benin /
-        # Tanzania look distressed). Agency rating still sits in the
-        # side-by-side column and the notch_delta below tells you when
-        # the model disagrees. To restore the pull, re-enable the
-        # ``_apply_agency_anchor_pull(c, a)`` call here.
+        # ── Agency-anchor pull RE-ENABLED (sub-IG only) ──
+        # The SSA bias audit (Dec 2026) found the pull was previously
+        # disabled because it hid model issues across the IG universe.
+        # The fix is to restrict the pull to sub-IG sovereigns only —
+        # that's where the frontier-SSA harshness lives (SEN / BEN /
+        # TGO / UGA etc. get pulled from CCC-ish model output back to
+        # their BB- agency consensus). IG sovereigns (BBB+ and better)
+        # keep pure model output so GRC / ITA / DEU disagreements
+        # still surface.
+        model_sp_equiv = (c.get('rating') or {}).get('sp_equiv')
+        model_num = agency_ratings.to_numeric(model_sp_equiv)
+        consensus_num = a.get('consensus_num')
+        # Threshold for "sub-IG": SP equivalent BB+ (12) or worse on
+        # the 23-notch scale. 11 = BBB-, 12 = BB+. Pulling only when
+        # EITHER model OR agency is ≥ 12 means borderline IG moves
+        # still get the pull if the model pushes them below.
+        is_sub_ig = ((model_num is not None and model_num >= 12) or
+                     (consensus_num is not None and consensus_num >= 12))
+        if is_sub_ig:
+            _apply_agency_anchor_pull(c, a)
+
         # Compute notch deltas (model rating vs each agency). The rating
         # block now carries its own pm_numeric (1..20) so we map agency
         # letters onto the same scale via the SP/Moody's equivalents.
+        # Recompute post-pull in case the pull mutated pm_numeric.
         model_sp_equiv = (c.get('rating') or {}).get('sp_equiv')
         model_num = agency_ratings.to_numeric(model_sp_equiv)
         deltas = {}

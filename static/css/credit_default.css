@@ -460,6 +460,50 @@
   border: 1px solid var(--cd-border);
 }
 .cd-history-chart canvas { width: 100% !important; height: 100% !important; }
+
+/* Threshold + crisis-line labels used to render INSIDE the chart
+   area via ctx.fillText and collided with the PD line whenever it
+   crossed those y-values. Moved to HTML pills above the canvas. */
+.cd-chart-pills {
+  position: absolute;
+  top: 8px;
+  left: 12px;
+  right: 12px;
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  pointer-events: none;
+  z-index: 2;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0.02em;
+}
+.cd-threshold-pill {
+  background: color-mix(in srgb, var(--pill-accent, var(--blue)) 12%, transparent);
+  color: var(--pill-accent, var(--blue));
+  border: 1px solid color-mix(in srgb, var(--pill-accent, var(--blue)) 40%, transparent);
+  border-radius: 10px;
+  padding: 2px 8px;
+}
+.cd-crisis-pill {
+  background: color-mix(in srgb, var(--red) 10%, transparent);
+  color: var(--red);
+  border: 1px solid color-mix(in srgb, var(--red) 35%, transparent);
+  border-radius: 10px;
+  padding: 2px 8px;
+  margin-left: auto;
+}
+@media (max-width: 480px) {
+  .cd-chart-pills {
+    font-size: 9px;
+    top: 6px;
+    left: 8px;
+    right: 8px;
+    gap: 6px;
+  }
+}
+
 .cd-history-empty {
   font-size: var(--cd-fs-sm); color: var(--cd-text-mute); text-align: center;
   padding: 80px 0; margin: 0;

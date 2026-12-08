@@ -346,8 +346,12 @@ def get_history_panel(years_back: int = 25):
         from backend.credit_default import defaults as _cd_defaults
         years_since = _cd_defaults.years_since_last_default()
         default_counts = _cd_defaults.default_count_window(window_years=25)
+        # Sentinel for never-defaulted countries = `max_years` of the
+        # years_since_last_default function above. Bumped from 100 →
+        # 30 in Dec 2026 to stop ARG / TUR / VEN sitting at −1.4σ
+        # against a cliff of clean-country 100s.
         df['years_since_default'] = df.apply(
-            lambda r: years_since.get((r['iso3'], int(r['year'])), 100),
+            lambda r: years_since.get((r['iso3'], int(r['year'])), 30),
             axis=1,
         )
         df['default_count_25y'] = df.apply(
