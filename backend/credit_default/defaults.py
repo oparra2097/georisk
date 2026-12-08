@@ -89,7 +89,7 @@ def _filter_hard_defaults(events: List[Dict]) -> List[Dict]:
 
 def years_since_last_default(events: Optional[List[Dict]] = None,
                              include_distress: bool = False,
-                             max_years: int = 100,
+                             max_years: int = 30,
                              strict: bool = True) -> Dict[Tuple[str, int], int]:
     """``{(iso3, year): years_since_last_default_start}``.
 
@@ -98,6 +98,15 @@ def years_since_last_default(events: Optional[List[Dict]] = None,
     requires 50-100 clean years. A smoothly decaying years-since
     feature lets the GBM learn that pattern. Capped at ``max_years``
     when no prior default is on file.
+
+    ``max_years`` default: **30**. Prior default was 100 — which made
+    the feature bimodal (clean countries at 100, defaulters ≤ 40) and
+    put serial defaulters like ARG at −1.4σ in the trained scaler.
+    With max_years=30 the cap aligns with the R&R 2/3-recurrence
+    horizon (~20y); defaulters smoothly decay toward it rather than
+    sitting as outliers against a 100 cliff. ``data.py``'s sentinel
+    for never-defaulted countries needs to match this value — see
+    `data.py:350`.
     """
     if events is None:
         events = load_events(include_distress=include_distress)
