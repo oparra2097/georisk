@@ -39,9 +39,9 @@ GROUP_SCENARIOS = {
             'Base Case': 0.70,
         },
         'labels': {
-            'Base Case':   'Gradual de-escalation · OPEC+ holds discipline · Brent normalises toward $72-78 by year-end',
-            'Severe Case': 'Strait of Hormuz disruption persists · No ceasefire · Brent $95-110 sustained into 2027',
-            'Worst Case':  'Iran targets critical ME production · Brent spikes >$130 then settles $105-112',
+            'Base Case':   'Gradual de-escalation · OPEC+ holds discipline · Brent eases to $76-82, WTI to $71-77 by late-2027 (FY avg ~$80 Brent / $75 WTI)',
+            'Severe Case': 'Strait of Hormuz disruption persists · No ceasefire · Brent $98-108, WTI $93-103 sustained into 2027 (FY avg ~$103 Brent / $98 WTI)',
+            'Worst Case':  'Iran targets critical ME production · Brent spikes to $135 Q1 then settles $108-112, WTI $130 spike to $103-107 settlement (FY avg ~$120 Brent / $115 WTI)',
         },
         'colors': {
             'Actual':       '#94a3b8',
@@ -117,31 +117,35 @@ COMMODITIES = {
 
 SCENARIO_TARGETS = {
     # ═══════════════════════════════════════════════════════════════════════════
-    # OIL & GAS — Geopolitical scenarios
-    # Brent: Base → $95-100 Q2, reverts to $75-80 Q4
-    # WTI tracks Brent with ~$5-7 discount
-    # TTF: Elevated due to Qatar bombing / longer-term production loss
+    # OIL & GAS — Geopolitical scenarios (Dec 2026 vintage)
+    # Each ladder aligned to its GROUP_SCENARIOS narrative so the FY avg a
+    # user reads on the card matches the price range the narrative promises.
+    #   Base  → gradual de-escalation, Brent $76-86 Q1-Q4 (FY ~$80)
+    #   Severe → Hormuz persists, Brent $98-108 (FY ~$103)
+    #   Worst  → Iran strikes ME production, Brent spikes $135 then $108 (FY ~$120)
+    # WTI = Brent - $5-7 spread; HH + TTF parallel the same regime map.
     # ═══════════════════════════════════════════════════════════════════════════
     'WTI Crude': {
-        'Base Case':   {'Q1': 68,  'Q2': 95,  'Q3': 83,  'Q4': 72},
-        'Severe Case': {'Q1': 90,  'Q2': 108, 'Q3': 104, 'Q4': 94},
-        'Worst Case':  {'Q1': 102, 'Q2': 124, 'Q3': 117, 'Q4': 107},
+        'Base Case':   {'Q1': 81,  'Q2': 77,  'Q3': 73,  'Q4': 71},
+        'Severe Case': {'Q1': 93,  'Q2': 100, 'Q3': 103, 'Q4': 97},
+        'Worst Case':  {'Q1': 130, 'Q2': 120, 'Q3': 107, 'Q4': 103},
     },
     'Brent Crude': {
-        'Base Case':   {'Q1': 74,  'Q2': 100, 'Q3': 87,  'Q4': 78},
-        'Severe Case': {'Q1': 96,  'Q2': 113, 'Q3': 110, 'Q4': 99},
-        'Worst Case':  {'Q1': 108, 'Q2': 130, 'Q3': 121, 'Q4': 112},
+        'Base Case':   {'Q1': 86,  'Q2': 82,  'Q3': 78,  'Q4': 76},
+        'Severe Case': {'Q1': 98,  'Q2': 105, 'Q3': 108, 'Q4': 102},
+        'Worst Case':  {'Q1': 135, 'Q2': 125, 'Q3': 112, 'Q4': 108},
     },
     'Natural Gas (HH)': {
-        'Base Case':   {'Q1': 3.80, 'Q2': 3.20, 'Q3': 3.40, 'Q4': 3.60},
-        'Severe Case': {'Q1': 4.50, 'Q2': 4.00, 'Q3': 4.40, 'Q4': 4.25},
-        'Worst Case':  {'Q1': 5.70, 'Q2': 4.90, 'Q3': 5.80, 'Q4': 5.50},
+        'Base Case':   {'Q1': 3.60, 'Q2': 3.20, 'Q3': 3.40, 'Q4': 3.70},
+        'Severe Case': {'Q1': 4.80, 'Q2': 4.10, 'Q3': 4.50, 'Q4': 4.60},
+        'Worst Case':  {'Q1': 6.20, 'Q2': 5.20, 'Q3': 5.80, 'Q4': 6.00},
     },
     'TTF Gas': {
-        # Elevated — Qatar production loss, structural supply deficit
-        'Base Case':   {'Q1': 68,  'Q2': 60,  'Q3': 64,  'Q4': 66},
-        'Severe Case': {'Q1': 84,  'Q2': 76,  'Q3': 87,  'Q4': 81},
-        'Worst Case':  {'Q1': 112, 'Q2': 98,  'Q3': 119, 'Q4': 108},
+        # Base: gradual winter de-escalation; Severe: Qatar strain persists;
+        # Worst: Hormuz closure + Norwegian pipeline outage into cold winter.
+        'Base Case':   {'Q1': 78,  'Q2': 72,  'Q3': 68,  'Q4': 70},
+        'Severe Case': {'Q1': 95,  'Q2': 105, 'Q3': 110, 'Q4': 95},
+        'Worst Case':  {'Q1': 140, 'Q2': 160, 'Q3': 135, 'Q4': 115},
     },
     # ═══════════════════════════════════════════════════════════════════════════
     # AGRICULTURE — Supply / Weather scenarios
@@ -598,6 +602,17 @@ FORCE_HARDCODED = {
     # was reverting Cocoa toward pre-2024 means, missing the ENSO drought
     # premium Ivory Coast + Ghana will feed into the 2026/27 harvest.
     'Cocoa',
+    # Oil & Gas scenarios encode discrete geopolitical regimes (Hormuz
+    # closure, Iran strikes, Qatar disruption). The SARIMAX+GARCH bootstrap
+    # produces statistical quantiles (p50/p90/p97.5) that only diverge when
+    # realized vol is high — leaving Severe collapsed toward Base during
+    # calm periods and breaking the narrative<->number alignment. Pin to
+    # the analyst-authored ladder so Severe always expresses the
+    # Hormuz-persists regime, Worst always expresses the Iran-strike tail.
+    'WTI Crude',
+    'Brent Crude',
+    'Natural Gas (HH)',
+    'TTF Gas',
 }
 
 
