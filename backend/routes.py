@@ -643,15 +643,42 @@ _METHODOLOGY_FILES = {
     'overview':         'README.md',
 }
 
+# Slug → display name so the /commodities cards (which use slugs like
+# 'wti_crude') don't have to know the display spelling.
+_METHODOLOGY_SLUGS = {
+    'wti_crude': 'WTI Crude',
+    'brent_crude': 'Brent Crude',
+    'natural_gas_hh': 'Natural Gas (HH)',
+    'natural_gas': 'Natural Gas (HH)',
+    'ttf_gas': 'TTF Gas',
+    'gold': 'Gold',
+    'silver': 'Silver',
+    'platinum': 'Platinum',
+    'copper': 'Copper',
+    'aluminum': 'Aluminum',
+    'aluminium': 'Aluminum',
+    'cocoa': 'Cocoa',
+    'wheat': 'Wheat',
+    'soybeans': 'Soybeans',
+    'coffee': 'Coffee',
+}
+
 
 @api_bp.route('/forecasts/methodology/<path:commodity>')
 def get_methodology(commodity):
     """Serve the per-commodity methodology markdown as plain text JSON.
 
-    Frontend renders client-side via marked.js in a modal. `commodity` is
-    the display name used in commodities_forecast.COMMODITIES (or the
-    literal string 'overview' for the index / README).
+    Frontend renders client-side via marked.js in a modal. ``commodity``
+    may be either the display name used in commodities_forecast.COMMODITIES
+    (``"WTI Crude"``) or a slug the ``/commodities`` cards generate
+    (``"wti_crude"``), or the literal string ``"overview"`` for the index.
     """
+    # Normalize slugs (lowercase, underscore) to display names
+    if commodity not in _METHODOLOGY_FILES:
+        key = commodity.lower().replace('-', '_')
+        mapped = _METHODOLOGY_SLUGS.get(key)
+        if mapped:
+            commodity = mapped
     import os
     fname = _METHODOLOGY_FILES.get(commodity)
     if not fname:

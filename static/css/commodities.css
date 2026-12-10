@@ -348,6 +348,127 @@ body.co-modal-open {
 .co-modal-table td.co-modal-scen-base { color: var(--co-accent); }
 .co-modal-table td.co-modal-scen-bull { color: var(--co-good); }
 .co-modal-table td.co-modal-scen-bear { color: var(--co-bad); }
+
+/* Scenario builder (inside the expand modal) */
+.co-scenario-builder {
+  margin: 14px 0;
+  padding: 14px;
+  background: var(--co-surface-2);
+  border: 1px solid var(--co-border);
+  border-radius: 8px;
+}
+.co-scenario-builder-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+.co-scenario-builder-header h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--co-text);
+  letter-spacing: -0.01em;
+}
+.co-scenario-builder-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.co-scenario-reset {
+  background: color-mix(in srgb, var(--co-text) 4%, transparent);
+  color: var(--co-text-dim);
+  border: 1px solid var(--co-border);
+  border-radius: 4px;
+  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+.co-scenario-reset:hover {
+  background: var(--co-accent);
+  color: var(--ink-strong, #fff);
+  border-color: var(--co-accent);
+}
+.co-scenario-status {
+  font-size: 11px;
+  color: var(--co-text-mute);
+  font-style: italic;
+  min-width: 60px;
+  text-align: right;
+}
+.co-scenario-sub {
+  margin: 0 0 12px;
+  font-size: 11px;
+  color: var(--co-text-mute);
+  line-height: 1.5;
+}
+.co-scenario-sliders {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+}
+.co-scenario-loading,
+.co-scenario-empty {
+  font-size: 11px;
+  color: var(--co-text-mute);
+  padding: 8px 4px;
+  font-style: italic;
+}
+.co-scenario-slider-row {
+  padding: 8px 10px;
+  background: var(--co-surface);
+  border: 1px solid var(--co-border);
+  border-radius: 6px;
+}
+.co-scenario-slider-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.co-scenario-slider-name {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--co-text);
+}
+.co-scenario-slider-val {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--co-accent);
+  font-variant-numeric: tabular-nums;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+}
+.co-scenario-slider-row input[type="range"] {
+  width: 100%;
+  margin: 2px 0 6px;
+  accent-color: var(--co-accent);
+}
+.co-scenario-slider-note {
+  font-size: 10px;
+  color: var(--co-text-mute);
+  line-height: 1.45;
+}
+
+/* Scenario result delta table (replaces the base quarterly table once a
+ * scenario has been run). */
+.co-modal-table.co-scenario-result tbody tr:first-child td {
+  color: var(--co-text-dim);
+}
+.co-modal-table.co-scenario-result tbody tr:first-child td:first-child {
+  color: var(--co-text-mute);
+  font-weight: 500;
+}
+.co-scenario-delta-row {
+  color: var(--co-text-mute);
+  font-weight: 500;
+}
+.co-scenario-delta.delta-up { color: var(--co-good, #10b981); font-weight: 700; }
+.co-scenario-delta.delta-down { color: var(--co-bad, #ef4444); font-weight: 700; }
+.co-scenario-delta.delta-neutral { color: var(--co-text-mute); font-weight: 500; }
 .co-modal-footer {
   display: flex;
   justify-content: flex-end;
@@ -498,6 +619,33 @@ body.co-modal-open {
   color: var(--co-bad, #ef4444);
 }
 
+/* Source chip — distinguishes LLM-authored notes from template fallbacks */
+.co-source-chip {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 3px;
+}
+.co-source-chip.co-source-llm {
+  background: color-mix(in srgb, var(--co-accent, #3b82f6) 15%, transparent);
+  color: var(--co-accent, #3b82f6);
+}
+.co-source-chip.co-source-template {
+  background: color-mix(in srgb, var(--co-text, #94a3b8) 10%, transparent);
+  color: var(--co-text-mute);
+}
+
+/* Template-generated card is slightly muted so AI vs template is obvious */
+.co-commentary-card-template {
+  border-style: dashed;
+}
+.co-template-flag {
+  color: var(--co-text-mute);
+  font-style: italic;
+}
+
 .co-commentary-thesis {
   font-size: 13px;
   line-height: 1.5;
@@ -632,21 +780,41 @@ body.co-modal-open {
   border: 1px solid var(--co-border);
   transition: background .1s, color .1s, border-color .1s;
 }
-.co-links a:hover {
+.co-links a:hover,
+.co-links button.co-full-forecast:hover,
+.co-links button.co-load-methodology:hover {
   background: var(--co-accent);
   color: var(--ink-strong);
   border-color: var(--co-accent);
 }
 
+/* Shared button reset so .co-full-forecast and .co-load-methodology on the
+ * cards (now buttons instead of anchors) match the anchor style. */
+.co-links button.co-full-forecast,
+.co-links button.co-load-methodology {
+  font-size: 11px;
+  padding: 4px 10px;
+  border-radius: 4px;
+  background: var(--co-surface-2);
+  color: var(--co-text-dim);
+  font-weight: 600;
+  border: 1px solid var(--co-border);
+  cursor: pointer;
+  font-family: inherit;
+  transition: background .1s, color .1s, border-color .1s;
+}
+
 /* Promote "View full forecast" so the user sees the primary CTA on the card */
-.co-links a.co-full-forecast {
+.co-links a.co-full-forecast,
+.co-links button.co-full-forecast {
   background: color-mix(in srgb, var(--co-accent) 15%, transparent);
   color: var(--co-accent);
   border-color: color-mix(in srgb, var(--co-accent) 40%, transparent);
   flex: 1;
   text-align: center;
 }
-.co-links a.co-full-forecast:hover {
+.co-links a.co-full-forecast:hover,
+.co-links button.co-full-forecast:hover {
   background: var(--co-accent);
   color: var(--ink-strong, #fff);
 }
@@ -679,10 +847,9 @@ body.co-modal-open {
   padding-bottom: 10px;
 }
 .co-methodology .content {
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.6;
   color: var(--co-text-dim);
-  white-space: pre-wrap;
 }
 .co-methodology .content code {
   background: var(--co-surface);
@@ -690,4 +857,50 @@ body.co-modal-open {
   padding: 1px 6px;
   border-radius: 3px;
   font-size: 11px;
+}
+
+/* Rendered-markdown inside the methodology drawer — headings, lists,
+ * blockquotes, horizontal rules. Scope under .co-methodology-rendered so
+ * these only affect the white-paper HTML. */
+.co-methodology-rendered h1,
+.co-methodology-rendered h2,
+.co-methodology-rendered h3,
+.co-methodology-rendered h4 {
+  color: var(--co-text);
+  margin: 18px 0 8px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.co-methodology-rendered h1 { font-size: 18px; }
+.co-methodology-rendered h2 { font-size: 15px; }
+.co-methodology-rendered h3 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--co-text-mute); }
+.co-methodology-rendered h4 { font-size: 12px; }
+.co-methodology-rendered p { margin: 0 0 10px; }
+.co-methodology-rendered ul { margin: 0 0 10px; padding-left: 20px; }
+.co-methodology-rendered li { margin-bottom: 3px; }
+.co-methodology-rendered blockquote {
+  border-left: 3px solid var(--co-accent);
+  margin: 10px 0;
+  padding: 2px 12px;
+  color: var(--co-text-mute);
+  background: color-mix(in srgb, var(--co-accent) 5%, transparent);
+}
+.co-methodology-rendered hr {
+  border: none;
+  border-top: 1px solid var(--co-border);
+  margin: 16px 0;
+}
+.co-methodology-rendered a {
+  color: var(--co-accent);
+  text-decoration: underline;
+}
+.co-methodology-rendered strong { color: var(--co-text); font-weight: 700; }
+.co-methodology-rendered em { font-style: italic; }
+.co-methodology-rendered code {
+  background: var(--co-surface);
+  color: var(--co-accent);
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
 }

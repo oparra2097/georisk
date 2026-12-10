@@ -2,7 +2,7 @@
 {% block title %}Commodities — Parra Macro{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/commodities.css') }}?v=6">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/commodities.css') }}?v=11">
 {% endblock %}
 
 {% block content %}
@@ -35,7 +35,7 @@
     <header class="co-commentary-header">
       <div>
         <h2 class="co-commentary-title">Desk notes</h2>
-        <p class="co-commentary-sub">AI-generated per-commodity thesis + risks, anchored on our forecast and the Street consensus. Refreshed daily and on every monthly model refit.</p>
+        <p class="co-commentary-sub">Per-commodity thesis + risks, anchored on our forecast and the Street consensus. Refreshed weekly (Monday 08:15 UTC) and on every monthly model refit. AI-authored when Claude is reachable; falls back to a quantitative template (labeled on each card) otherwise.</p>
       </div>
       <div class="co-commentary-meta" id="co-commentary-meta"></div>
     </header>
@@ -45,11 +45,69 @@
   </section>
 
   <details class="co-methodology">
-    <summary>Methodology overview</summary>
+    <summary>How are these forecasts produced?</summary>
     <div class="content" id="co-methodology-content">
-      Load a specific commodity's methodology by clicking a card above. Each
-      forecast documents its data sources, drivers, model choices, and known
-      caveats. Files live under <code>docs/commodities/*.md</code>.
+      <div class="co-methodology-rendered">
+        <p><strong>Short answer: it&rsquo;s a model, not a view.</strong> Each
+        commodity gets its own statistical fit refit monthly, then anchored to
+        market signals and overlaid with scenario shocks.</p>
+
+        <h3>Stack</h3>
+        <ol>
+          <li><strong>Historical pull</strong> &mdash; 10 years of daily closes
+          from yfinance (futures tickers like <code>CL=F</code>, <code>GC=F</code>);
+          aggregated to quarterly averages.</li>
+          <li><strong>SARIMAX(1,0,1) + GARCH(1,1)</strong> &mdash; the core
+          per-commodity fit. SARIMAX captures mean reversion and seasonality on
+          the price series itself; GARCH models the volatility clustering so the
+          scenario bands reflect realised vol, not a flat assumption. Exogenous
+          drivers vary per commodity (DXY, 10Y real yields, S&amp;P 500,
+          Geopolitical Risk Index, ENSO ONI, USDA WASDE ending stocks,
+          cross-commodity energy proxies).</li>
+          <li><strong>Forward-curve shrinkage</strong> (energy) &mdash; blends
+          the model output toward the futures curve at horizon weights that rise
+          with horizon (Q+1 30% curve &rarr; Q+4 75%).</li>
+          <li><strong>Long-run trend anchor</strong> (metals) &mdash; shrinks
+          long-horizon forecasts toward the 15-20 year CAGR trend line so
+          structural secular moves aren&rsquo;t fought by the short-horizon fit.</li>
+          <li><strong>VECM</strong> (oil) &mdash; cointegrating vector error
+          correction on WTI&harr;Brent keeps the pair-spread consistent with
+          long-run equilibrium.</li>
+          <li><strong>Scenario shocks</strong> &mdash; a per-commodity catalogue
+          of elasticity-based shocks (West Africa harvest shortfall, Yunnan
+          hydro, Strait of Hormuz, OPEC+ discipline, etc.) with geometric
+          per-quarter decay.</li>
+        </ol>
+
+        <h3>Scenarios</h3>
+        <ul>
+          <li><strong>Oil &amp; Gas</strong> &mdash; Base Case (70%) /
+          Severe Case (20%) / Worst Case (10%) &mdash; directional, geopolitical
+          escalation gradient</li>
+          <li><strong>Agriculture &amp; Metals</strong> &mdash; Bear (25%) /
+          Base (50%) / Bull (25%) &mdash; symmetric around the median using
+          percentile draws from the posterior</li>
+        </ul>
+
+        <h3>Analyst overrides</h3>
+        <p>Where a known structural regime shift is obviously underweighted by
+        the fit (e.g. El Ni&ntilde;o drought risk for Cocoa), we pin the forecast to
+        an operator-maintained ladder via a <code>FORCE_HARDCODED</code> flag
+        and surface it on the card. The commentary feed then picks up the
+        hint and reflects it in the thesis.</p>
+
+        <h3>Freshness</h3>
+        <ul>
+          <li>Spot prices: live from yfinance per request (24h HTTP cache)</li>
+          <li>Model refit: monthly, 1st of the month 07:00 UTC</li>
+          <li>Desk Notes (AI commentary): weekly, Mondays 08:15 UTC</li>
+          <li>Consensus: <code>data/consensus.yaml</code>, updated by hand from
+          published bank research</li>
+        </ul>
+
+        <p>For the per-commodity white paper (drivers, backtest, caveats),
+        click <strong>Methodology</strong> on any card above.</p>
+      </div>
     </div>
   </details>
 
@@ -112,7 +170,7 @@
         if (!names.length) {
           grid.innerHTML = `
             <div class="co-empty">
-              No desk notes cached yet. ${payload.has_api_key ? 'The scheduler will populate them on its next tick (08:15 UTC daily) — or an admin can POST /api/forecasts/commentary/&lt;commodity&gt;/refresh to kick one off manually.' : 'Commentary requires ANTHROPIC_API_KEY in the environment.'}
+              No desk notes cached yet. ${payload.has_api_key ? 'Fresh deploy — the cold-start fill job runs ~2 minutes after boot and will populate this section. Reload in a moment.' : 'Commentary requires ANTHROPIC_API_KEY in the environment.'}
             </div>`;
           return;
         }
@@ -157,6 +215,8 @@
     const confidence = (cm.confidence || 'medium').toLowerCase();
     const confClass = `co-conf-${confidence}`;
     const confLabel = confidence.charAt(0).toUpperCase() + confidence.slice(1);
+    const source = entry.commentary_source || 'llm';
+    const isTemplate = source === 'template';
 
     const tails = (cm.tailwinds || []).map((t) => `<li>${escapeHtml(t)}</li>`).join('');
     const risks = (cm.risks || []).map((t) => `<li>${escapeHtml(t)}</li>`).join('');
@@ -170,14 +230,23 @@
         </span>`
       : (inputs.bank_count === 0 ? '<span class="co-div-chip div-missing">No consensus on file</span>' : '');
 
+    const sourceChip = isTemplate
+      ? '<span class="co-source-chip co-source-template" title="LLM unavailable — quantitative-only template">Template</span>'
+      : '<span class="co-source-chip co-source-llm" title="Claude-authored">AI</span>';
+
+    const stampSuffix = isTemplate
+      ? ` · <span class="co-template-flag">Template (LLM unavailable)</span>`
+      : '';
+
     return `
-      <article class="co-commentary-card">
+      <article class="co-commentary-card ${isTemplate ? 'co-commentary-card-template' : ''}">
         <header class="co-commentary-card-header">
           <div class="co-commentary-card-title">
             <h3>${escapeHtml(name)}</h3>
             <span class="co-commentary-group">${escapeHtml(entry.group || '')}</span>
           </div>
           <div class="co-commentary-card-flags">
+            ${sourceChip}
             ${divChip}
             <span class="co-conf-chip ${confClass}" title="Model confidence">${escapeHtml(confLabel)}</span>
           </div>
@@ -198,7 +267,7 @@
           <p>${escapeHtml(cm.consensus_stance || '')}</p>
         </div>
         <footer class="co-commentary-card-footer">
-          <span class="co-commentary-stamp">Generated ${escapeHtml(generated)} · ${inputs.bank_count || 0} banks on file</span>
+          <span class="co-commentary-stamp">Generated ${escapeHtml(generated)} · ${(inputs.bank_count || 0)} banks on file${stampSuffix}</span>
         </footer>
       </article>
     `;
@@ -308,8 +377,8 @@
           ${chips}
         </div>
         <div class="co-links">
-          <a href="/data/commodities/forecast-${groupSlug(row.group)}" class="co-full-forecast">View full forecast &rarr;</a>
-          <a href="#methodology" class="co-load-methodology" data-commodity="${slug}">Methodology</a>
+          <button type="button" class="co-full-forecast" data-co-action="expand" data-co-commodity="${safeName}">View full forecast &rarr;</button>
+          <button type="button" class="co-load-methodology" data-co-commodity="${safeName}" data-commodity="${slug}">Methodology</button>
         </div>
       </div>
     `;
@@ -584,10 +653,25 @@
       <div class="co-scenarios ${row.scenarioOrder.length === 3 ? 'three' : ''}" style="padding-top:0;border-top:0;margin-bottom:12px;">
         ${chips}
       </div>
-      ${tableHtml}
+      <div class="co-scenario-builder" id="co-scenario-builder" data-commodity="${escapeHtml(commodityName)}">
+        <div class="co-scenario-builder-header">
+          <h4>Scenario builder</h4>
+          <div class="co-scenario-builder-actions">
+            <button type="button" class="co-scenario-reset" id="co-scenario-reset">Reset</button>
+            <span class="co-scenario-status" id="co-scenario-status"></span>
+          </div>
+        </div>
+        <p class="co-scenario-sub">Move the sliders to shock the underlying model drivers. The forecast table below updates live; everything is client-side and never saved.</p>
+        <div class="co-scenario-sliders" id="co-scenario-sliders">
+          <div class="co-scenario-loading">Loading shock catalogue…</div>
+        </div>
+      </div>
+      <div id="co-modal-table-wrap">
+        ${tableHtml}
+      </div>
     `;
     footer.innerHTML = `
-      <a href="/data/commodities/forecast-${groupSlug(row.group)}" class="co-full-forecast">View full forecast &rarr;</a>
+      <button type="button" class="co-full-forecast" data-co-methodology="${escapeHtml(commodityName)}">Methodology &rarr;</button>
     `;
 
     // Wire the modal toolbar CSV/PNG to this commodity
@@ -601,8 +685,201 @@
       svgToPng(svg, `parramacro-${slugify(commodityName)}-${today}.png`);
     };
 
+    // Kick off the scenario-builder wiring (async fetch of shocks catalogue).
+    mountScenarioBuilder(commodityName, forecastKeys, row);
+
     overlay.hidden = false;
     document.body.classList.add('co-modal-open');
+  }
+
+  // ── Scenario builder — one slider per model shock ────────────────────
+  // Each commodity has its own catalogue of named shocks (West Africa
+  // harvest shortfall, Yunnan hydro, OPEC+ production, etc) with an
+  // elasticity and quarterly decay. Users move the sliders; we debounce
+  // and POST to /api/forecasts/scenario; the table re-renders.
+
+  const _scenarioState = {
+    commodity: null,
+    forecastKeys: [],
+    baseForecast: null,         // map horizon label → Base value from /api/forecasts
+    shocks: [],                 // catalogue
+    magnitudes: {},             // id → current slider value
+    debounceTimer: null,
+  };
+
+  function mountScenarioBuilder(commodityName, forecastKeys, row) {
+    _scenarioState.commodity = commodityName;
+    _scenarioState.forecastKeys = forecastKeys;
+    _scenarioState.magnitudes = {};
+    // Base forecast from the Base scenario, so the table can show deltas.
+    const scenarios = (row.commodity || {}).scenarios || {};
+    const baseScen = row.scenarioOrder.find(s => s === 'Base' || s === 'Base Case') || row.scenarioOrder[0];
+    _scenarioState.baseForecast = {};
+    forecastKeys.forEach(k => {
+      const v = (scenarios[baseScen] || {})[k];
+      if (typeof v === 'number') _scenarioState.baseForecast[k] = v;
+    });
+
+    const slidersEl = document.getElementById('co-scenario-sliders');
+    fetch('/api/forecasts/shocks/' + encodeURIComponent(commodityName))
+      .then(r => r.ok ? r.json() : Promise.reject(r.status))
+      .then(payload => {
+        const shocks = payload && (payload.shocks || (payload.all || {})[commodityName]) || [];
+        _scenarioState.shocks = shocks;
+        if (!shocks.length) {
+          slidersEl.innerHTML = '<div class="co-scenario-empty">No tunable shocks defined for this commodity yet.</div>';
+          return;
+        }
+        shocks.forEach(s => { _scenarioState.magnitudes[s.id] = s.default; });
+        slidersEl.innerHTML = shocks.map(renderShockSlider).join('');
+        bindSliderHandlers();
+      })
+      .catch(err => {
+        slidersEl.innerHTML = '<div class="co-scenario-empty">Failed to load shocks (' + err + ')</div>';
+      });
+
+    const resetBtn = document.getElementById('co-scenario-reset');
+    if (resetBtn) {
+      resetBtn.onclick = () => {
+        _scenarioState.shocks.forEach(s => {
+          _scenarioState.magnitudes[s.id] = s.default;
+          const input = document.querySelector('input[data-shock-id="' + CSS.escape(s.id) + '"]');
+          const label = document.querySelector('.co-scenario-slider-val[data-shock-id="' + CSS.escape(s.id) + '"]');
+          if (input) input.value = s.default;
+          if (label) label.textContent = fmtShockValue(s.default, s.unit);
+        });
+        runScenarioForecast();
+      };
+    }
+  }
+
+  function renderShockSlider(shock) {
+    const val = _scenarioState.magnitudes[shock.id];
+    return `
+      <div class="co-scenario-slider-row">
+        <div class="co-scenario-slider-meta">
+          <span class="co-scenario-slider-name">${escapeHtml(shock.name)}</span>
+          <span class="co-scenario-slider-val" data-shock-id="${escapeHtml(shock.id)}">${fmtShockValue(val, shock.unit)}</span>
+        </div>
+        <input type="range"
+               data-shock-id="${escapeHtml(shock.id)}"
+               min="${shock.min}" max="${shock.max}" step="${shock.step}"
+               value="${val}" />
+        <div class="co-scenario-slider-note">${escapeHtml(shock.note || '')}</div>
+      </div>
+    `;
+  }
+
+  function fmtShockValue(v, unit) {
+    if (v == null || !Number.isFinite(v)) return '—';
+    const sign = v > 0 ? '+' : '';
+    const shown = Number.isInteger(v) ? v : v.toFixed(2);
+    return sign + shown + (unit ? ' ' + unit : '');
+  }
+
+  function bindSliderHandlers() {
+    document.querySelectorAll('.co-scenario-sliders input[type="range"]').forEach(input => {
+      input.addEventListener('input', (e) => {
+        const id = e.target.getAttribute('data-shock-id');
+        const val = parseFloat(e.target.value);
+        _scenarioState.magnitudes[id] = val;
+        const shock = _scenarioState.shocks.find(s => s.id === id);
+        const label = document.querySelector('.co-scenario-slider-val[data-shock-id="' + CSS.escape(id) + '"]');
+        if (label && shock) label.textContent = fmtShockValue(val, shock.unit);
+        scheduleScenarioRun();
+      });
+    });
+  }
+
+  function scheduleScenarioRun() {
+    if (_scenarioState.debounceTimer) clearTimeout(_scenarioState.debounceTimer);
+    const status = document.getElementById('co-scenario-status');
+    if (status) status.textContent = 'Queued…';
+    _scenarioState.debounceTimer = setTimeout(runScenarioForecast, 350);
+  }
+
+  function runScenarioForecast() {
+    const status = document.getElementById('co-scenario-status');
+    const commodity = _scenarioState.commodity;
+    if (!commodity) return;
+
+    // Build shocks payload, dropping ones at default (minimises surface area
+    // and keeps the model close to its baseline).
+    const shocks = [];
+    _scenarioState.shocks.forEach(s => {
+      const m = _scenarioState.magnitudes[s.id];
+      if (typeof m === 'number' && m !== s.default) {
+        shocks.push({ id: s.id, magnitude: m });
+      }
+    });
+
+    if (status) status.textContent = shocks.length ? 'Running…' : 'Baseline';
+
+    fetch('/api/forecasts/scenario', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ commodity, shocks, driver_shifts: {} }),
+    })
+      .then(r => r.ok ? r.json() : r.json().then(e => Promise.reject(e.error || r.status)))
+      .then(payload => renderScenarioResults(payload, shocks.length))
+      .catch(err => {
+        if (status) status.textContent = 'Error: ' + err;
+      });
+  }
+
+  function renderScenarioResults(payload, shockCount) {
+    const status = document.getElementById('co-scenario-status');
+    const tableWrap = document.getElementById('co-modal-table-wrap');
+    if (!tableWrap) return;
+
+    const fc = payload.forecast || {};
+    const keys = _scenarioState.forecastKeys;
+    // forecast is keyed Q+1..Q+N; align positionally with our forecastKeys
+    const horizonIds = ['Q+1','Q+2','Q+3','Q+4'];
+
+    let html = '<table class="co-modal-table co-scenario-result"><thead><tr>'
+      + '<th>Horizon</th>';
+    keys.forEach(k => { html += '<th>' + escapeHtml(k) + '</th>'; });
+    html += '</tr></thead><tbody>';
+
+    // Row 1: Base (unmodified)
+    html += '<tr><td class="co-modal-scen-base">Base (unmodified)</td>';
+    keys.forEach(k => {
+      const v = _scenarioState.baseForecast[k];
+      html += '<td>' + (typeof v === 'number' ? fmtPrice(v) : '—') + '</td>';
+    });
+    html += '</tr>';
+
+    // Row 2: Scenario median
+    html += '<tr><td><strong>Scenario (your shocks)</strong></td>';
+    keys.forEach((k, i) => {
+      const bucket = fc[horizonIds[i]];
+      const v = bucket && typeof bucket.median === 'number' ? bucket.median : null;
+      html += '<td>' + (typeof v === 'number' ? fmtPrice(v) : '—') + '</td>';
+    });
+    html += '</tr>';
+
+    // Row 3: Delta %
+    html += '<tr><td class="co-scenario-delta-row">Δ vs Base</td>';
+    keys.forEach((k, i) => {
+      const base = _scenarioState.baseForecast[k];
+      const bucket = fc[horizonIds[i]];
+      const v = bucket && typeof bucket.median === 'number' ? bucket.median : null;
+      if (typeof base === 'number' && typeof v === 'number' && base !== 0) {
+        const pct = ((v - base) / Math.abs(base)) * 100;
+        const cls = Math.abs(pct) < 1 ? 'delta-neutral' : (pct > 0 ? 'delta-up' : 'delta-down');
+        const sign = pct >= 0 ? '+' : '';
+        html += '<td class="co-scenario-delta ' + cls + '">' + sign + pct.toFixed(1) + '%</td>';
+      } else {
+        html += '<td>—</td>';
+      }
+    });
+    html += '</tr>';
+
+    html += '</tbody></table>';
+    tableWrap.innerHTML = html;
+
+    if (status) status.textContent = shockCount === 0 ? 'Baseline' : 'Applied';
   }
 
   function closeModal() {
@@ -775,11 +1052,16 @@
       const d = 'M ' + seq.map(p => `${p.x} ${p.y}`).join(' L ');
       const color = scenarioColorsMap[sn] || scenarioBaseColor(sn);
       const sClass = sceneChipClass(sn);
-      // Endpoint label — value at last forecast horizon
+      // Endpoint label — the FY 2027 annual average (matches the number
+      // under the scenario chip exactly). The dashed line itself still
+      // draws through the 4 quarterly values, but the label at the tip
+      // echoes the card total so the chart and the chip never disagree.
       const last = seq[seq.length - 1];
-      const lastVal = forecastVals[forecastVals.length - 1];
-      const lastLabel = typeof lastVal === 'number'
-        ? `<text x="${last.x + 4}" y="${last.y + 3}" class="co-mini-endlabel" fill="${color}">${fmtPrice(lastVal)}</text>`
+      const labelVal = (typeof s.FY2 === 'number' && Number.isFinite(s.FY2))
+        ? s.FY2
+        : forecastVals[forecastVals.length - 1];
+      const lastLabel = typeof labelVal === 'number'
+        ? `<text x="${last.x + 4}" y="${last.y + 3}" class="co-mini-endlabel" fill="${color}">${fmtPrice(labelVal)}</text>`
         : '';
       return `<path d="${d}" fill="none" stroke="${color}" stroke-width="1.6" stroke-dasharray="3,2.5" class="co-mini-scen-${sClass}" />` + lastLabel;
     }).join('');
@@ -896,20 +1178,94 @@
       .replace(/"/g, '&quot;').replace(/'/g, '&#039;');
   }
 
-  // Methodology drawer — served by /api/forecasts/methodology/<commodity>.
-  document.addEventListener('click', (e) => {
-    const btn = e.target.closest('.co-load-methodology');
-    if (!btn) return;
-    e.preventDefault();
-    const commodity = btn.dataset.commodity;
+  // Minimal markdown renderer — headers, bullets, bold, italic, inline code,
+  // blockquotes, horizontal rules, links. Sufficient for our white papers.
+  function coRenderMarkdown(md) {
+    const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const inline = (s) => esc(s)
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/\*([^*]+)\*/g, '<em>$1</em>')
+      .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+    const lines = String(md).replace(/\r\n/g, '\n').split('\n');
+    const out = []; let inList = false; let inQuote = false; let para = [];
+    const flushPara = () => { if (para.length) { out.push('<p>' + inline(para.join(' ')) + '</p>'); para = []; } };
+    const closeList = () => { if (inList) { out.push('</ul>'); inList = false; } };
+    const closeQuote = () => { if (inQuote) { out.push('</blockquote>'); inQuote = false; } };
+    for (const raw of lines) {
+      const line = raw.replace(/\s+$/, '');
+      if (!line.trim()) { flushPara(); closeList(); closeQuote(); continue; }
+      let m;
+      if ((m = line.match(/^(#{1,6})\s+(.+)$/))) {
+        flushPara(); closeList(); closeQuote();
+        const level = m[1].length;
+        out.push('<h' + level + '>' + inline(m[2]) + '</h' + level + '>');
+        continue;
+      }
+      if (/^(---|\*\*\*|___)$/.test(line.trim())) {
+        flushPara(); closeList(); closeQuote();
+        out.push('<hr>'); continue;
+      }
+      if ((m = line.match(/^\s*[-*]\s+(.+)$/))) {
+        flushPara(); closeQuote();
+        if (!inList) { out.push('<ul>'); inList = true; }
+        out.push('<li>' + inline(m[1]) + '</li>');
+        continue;
+      }
+      if ((m = line.match(/^\s*>\s?(.*)$/))) {
+        flushPara(); closeList();
+        if (!inQuote) { out.push('<blockquote>'); inQuote = true; }
+        out.push(inline(m[1] || '')); continue;
+      }
+      para.push(line.trim());
+    }
+    flushPara(); closeList(); closeQuote();
+    return out.join('\n');
+  }
+
+  // Methodology drawer — fetches /api/forecasts/methodology/<slug_or_name>
+  // (the backend now accepts both), parses the JSON envelope, and renders
+  // the markdown body into the drawer below the grid.
+  function loadMethodology(commodityNameOrSlug) {
     const wrap = document.getElementById('co-methodology-content');
     const details = document.querySelector('.co-methodology');
-    wrap.textContent = 'Loading…';
+    if (!wrap || !details) return;
+    wrap.innerHTML = '<em>Loading methodology…</em>';
     details.setAttribute('open', '');
-    fetch(`/api/forecasts/methodology/${commodity}`)
-      .then((r) => (r.ok ? r.text() : Promise.reject(r.status)))
-      .then((md) => { wrap.textContent = md; })
-      .catch(() => { wrap.textContent = 'No methodology doc for this commodity yet.'; });
+    details.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    fetch('/api/forecasts/methodology/' + encodeURIComponent(commodityNameOrSlug))
+      .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+      .then((payload) => {
+        const md = (payload && payload.markdown) || '';
+        if (!md) {
+          wrap.innerHTML = '<em>No methodology document available.</em>';
+          return;
+        }
+        wrap.innerHTML = '<div class="co-methodology-rendered">' + coRenderMarkdown(md) + '</div>';
+      })
+      .catch((status) => {
+        wrap.innerHTML = '<em>Methodology not available (' + status + ').</em>';
+      });
+  }
+
+  // Delegated click handler for Methodology buttons on the cards and
+  // inside the expand modal footer.
+  document.addEventListener('click', (e) => {
+    const cardBtn = e.target.closest('.co-load-methodology');
+    if (cardBtn) {
+      e.preventDefault();
+      // Prefer the display name (new attribute) and fall back to the slug
+      // for any cached markup that only carries data-commodity.
+      const name = cardBtn.getAttribute('data-co-commodity') || cardBtn.getAttribute('data-commodity');
+      loadMethodology(name);
+      return;
+    }
+    const modalBtn = e.target.closest('[data-co-methodology]');
+    if (modalBtn) {
+      e.preventDefault();
+      closeModal();
+      loadMethodology(modalBtn.getAttribute('data-co-methodology'));
+    }
   });
 </script>
 {% endblock %}

@@ -111,55 +111,88 @@ def init_scheduler(app):
     )
     logger.info("Commodity model monthly refit scheduled (1st of month, 07:00 UTC).")
 
-    # Job 4b: Daily AI commentary refresh (incremental). Commentary only
-    # regenerates when inputs materially change, so a daily tick is cheap
-    # and keeps the feed current between monthly refits — e.g. after a
-    # consensus.yaml update or a late-week spot move.
-    def _refresh_commodity_commentary_daily():
+    # Job 4b: Weekly AI commentary refresh (incremental). Narratives don't
+    # need daily touch-ups — the underlying forecast refits monthly, and
+    # weekly keeps the feed fresh between those refits without racking up
+    # LLM calls. Fires every Monday at 08:15 UTC.
+    def _refresh_commodity_commentary_weekly():
         try:
             from backend import commodity_commentary
             commodity_commentary.refresh_all(force=False)
         except Exception as e:
-            logger.error(f"Daily commentary refresh failed: {e}")
+            logger.error(f"Weekly commentary refresh failed: {e}")
 
     scheduler.add_job(
-        func=_refresh_commodity_commentary_daily,
+        func=_refresh_commodity_commentary_weekly,
         trigger='cron',
-        hour=8, minute=15,
+        day_of_week='mon', hour=8, minute=15,
         id='refresh_commodity_commentary',
         replace_existing=True,
         max_instances=1,
     )
-    logger.info("Commodity commentary daily refresh scheduled (08:15 UTC).")
+    logger.info("Commodity commentary weekly refresh scheduled (Mon 08:15 UTC).")
 
-    # Job 4c: One-shot commentary warm-up ~90s after boot.
-    # On a fresh container (first deploy, cold boot) the commentary cache is
-    # often empty. The daily cron doesn't fire until 08:15 UTC, so viewers
-    # hitting /commodities right after a deploy would see an empty Desk
-    # Notes section until then. A short delayed one-shot — not at import,
-    # so the request serving path isn't blocked — populates the cache for
-    # any commodity whose context hasn't been generated yet.
-    def _commentary_warmup():
+    # Job 4c: Cold-start fill — one-shot, runs if the commentary cache is
+    # empty OR has any entries with no commentary body (stale LLM-failure
+    # records from before the template fallback shipped). In either case
+    # the module will create at least a template-based entry so the Desk
+    # Notes section is always populated. On a normal boot with healthy
+    # content this job logs "skipped" without calling anything.
+    def _commentary_cold_start_fill():
         try:
+            import os as _os
+            import json as _json
             from backend import commodity_commentary
-            summary = commodity_commentary.refresh_all(force=False)
-            logger.info(
-                f"Commodity commentary warm-up: ok={len(summary.get('ok', []))} "
-                f"failed={len(summary.get('failed', []))} skipped={len(summary.get('skipped', []))}"
-            )
+            if not _os.path.isdir(commodity_commentary.CACHE_DIR):
+                need_fill = True
+            else:
+                cache_files = [
+                    f for f in _os.listdir(commodity_commentary.CACHE_DIR)
+                    if f.endswith('.json') and not f.startswith('.')
+                ]
+                if not cache_files:
+                    need_fill = True
+                else:
+                    # Any entry with null commentary needs regeneration too
+                    null_entries = 0
+                    for fname in cache_files:
+                        try:
+                            with open(_os.path.join(commodity_commentary.CACHE_DIR, fname)) as fh:
+                                entry = _json.load(fh)
+                            if not entry.get('commentary'):
+                                null_entries += 1
+                        except Exception:
+                            null_entries += 1
+                    need_fill = null_entries > 0
+                    if need_fill:
+                        logger.info(
+                            f"Commentary cold-start fill: {null_entries}/{len(cache_files)} "
+                            f"entries have null commentary — regenerating (templates will "
+                            f"be used if LLM is unavailable)"
+                        )
+                    else:
+                        logger.info(f"Commentary cold-start fill: cache has {len(cache_files)} healthy entries — skipping")
+                        return
+            if need_fill:
+                logger.info("Commentary cold-start fill: populating…")
+                summary = commodity_commentary.refresh_all(force=False)
+                logger.info(
+                    f"Commentary cold-start fill: ok={len(summary.get('ok', []))} "
+                    f"failed={len(summary.get('failed', []))} skipped={len(summary.get('skipped', []))}"
+                )
         except Exception as e:
-            logger.error(f"Commodity commentary warm-up failed: {e}")
+            logger.error(f"Commentary cold-start fill failed: {e}")
 
     from datetime import datetime, timedelta, timezone
     scheduler.add_job(
-        func=_commentary_warmup,
+        func=_commentary_cold_start_fill,
         trigger='date',
-        run_date=datetime.now(timezone.utc) + timedelta(seconds=90),
-        id='commentary_warmup',
+        run_date=datetime.now(timezone.utc) + timedelta(seconds=120),
+        id='commentary_cold_start_fill',
         replace_existing=True,
         max_instances=1,
     )
-    logger.info("Commodity commentary one-shot warm-up scheduled (+90s from boot).")
+    logger.info("Commodity commentary cold-start fill scheduled (+120s from boot, empty-cache only).")
 
     # Job 5: GDP nowcast refresh every 6 hours
     # Use the dynamic resolver — Config.FRED_API_KEY is frozen at import

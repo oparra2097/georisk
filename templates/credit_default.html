@@ -255,6 +255,13 @@
             </div>
           </div>
           <div class="cd-history-chart">
+            <!-- Threshold + crisis-line labels live OUTSIDE the chart
+                 area so they can never collide with the PD line.
+                 renderHistoryChart() populates them per horizon. -->
+            <div class="cd-chart-pills" aria-hidden="false">
+              <span class="cd-threshold-pill" id="cd-threshold-pill" hidden></span>
+              <span class="cd-crisis-pill">Dashed line = 50% "highly likely crisis"</span>
+            </div>
             <canvas id="cd-panel-history"></canvas>
             <p class="cd-history-empty" id="cd-panel-history-empty" hidden>
               No fitted history available for this country.

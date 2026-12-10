@@ -908,7 +908,11 @@
   };
 
   // ── Historical PD trend chart ───────────────────────────────────────
+  // Last rendered payload — kept so a theme toggle can rebuild the
+  // chart with refreshed Theme.c(...) colors without a data refetch.
+  let _lastHistoryPayload = null;
   function renderHistoryChart(h) {
+    _lastHistoryPayload = h;
     const canvas = document.getElementById('cd-panel-history');
     const empty = document.getElementById('cd-panel-history-empty');
     if (!canvas) return;
@@ -957,6 +961,24 @@
       '5y': { lower: 0.20, upper: 0.25, label: 'Structural fragility' },
     };
     const activeThreshold = thresholds[`${horizon}y`] || thresholds['1y'];
+
+    // Populate the HTML threshold pill above the chart. Keeps the
+    // threshold label out of the chart area entirely so it can't
+    // collide with the PD line regardless of where PD trends.
+    const tpEl = document.getElementById('cd-threshold-pill');
+    if (tpEl) {
+      const lo = Math.round((activeThreshold.lower || 0) * 100);
+      const up = Math.round((activeThreshold.upper || 0) * 100);
+      if (up > 0) {
+        tpEl.textContent = `${activeThreshold.label || 'threshold'} · ${lo}-${up}%`;
+        tpEl.hidden = false;
+        // Color the pill to match the band color for that horizon.
+        tpEl.style.setProperty('--pill-accent',
+          ({ 1: 'var(--red)', 3: 'var(--amber)', 5: 'var(--blue)' })[horizon] || 'var(--blue)');
+      } else {
+        tpEl.hidden = true;
+      }
+    }
 
     // Default-event spans → vertical red bands. We restrict to events
     // that count as a hard credit event in the model's binary target so
@@ -1145,20 +1167,13 @@
           ctx.save();
           ctx.fillStyle = bandColorByHorizon[horizon] || Theme.c('blue', 0.10);
           ctx.fillRect(chartArea.left, top, chartArea.right - chartArea.left, bot - top);
-          // Band label — right-aligned so it stays away from the event
-          // bands and the legend at bottom.
-          ctx.fillStyle = strokeByHorizon[horizon] || Theme.c('blue', 0.85);
-          ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
-          ctx.textBaseline = 'bottom';
-          ctx.textAlign = 'right';
-          ctx.fillText(
-            `${activeThreshold.label || 'threshold'} · ${lowerPct.toFixed(0)}-${upperPct.toFixed(0)}%`,
-            chartArea.right - 6, top - 2,
-          );
-          ctx.textAlign = 'left';
           ctx.restore();
+          // Band label renders in the HTML pill above the chart (see
+          // #cd-threshold-pill); no inside-chart text to collide with
+          // the PD line.
         }
-        // 50% cross-horizon "highly likely crisis" line, on top of the band.
+        // 50% cross-horizon "highly likely crisis" line, on top of
+        // the band. Label lives in the HTML pill above the chart.
         if (50 < scales.y.max) {
           const y = scales.y.getPixelForValue(50);
           if (y >= chartArea.top && y <= chartArea.bottom) {
@@ -1171,10 +1186,6 @@
             ctx.lineTo(chartArea.right, y);
             ctx.stroke();
             ctx.setLineDash([]);
-            ctx.fillStyle = Theme.c('red-strong', 0.9);
-            ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
-            ctx.textBaseline = 'bottom';
-            ctx.fillText('Highly likely crisis (50%)', chartArea.left + 6, y - 2);
             ctx.restore();
           }
         }
@@ -1187,38 +1198,29 @@
     // so the term-structure progression (5Y structural → 3Y stress →
     // 1Y imminent) is visible on one chart. The horizon toggle keeps
     // control of which horizon's threshold band is highlighted.
+    // Draw ONLY the active horizon's PD as a line. The other two
+    // horizons live in the tooltip rows (callback below) so the
+    // chart stays readable with 4 overlays (active PD + agency +
+    // event bands + threshold) instead of 7. Keyed lookup by
+    // horizon lets us pick the right series + color.
+    const pdByHorizon = { 1: pd1, 3: pd3, 5: pd5 };
+    const colorByHorizon = {
+      1: { stroke: Theme.c('red-strong'), fill: Theme.c('red-text', 0.14) },
+      3: { stroke: Theme.c('amber'),      fill: Theme.c('amber', 0.14) },
+      5: { stroke: Theme.c('blue'),       fill: Theme.c('blue', 0.14) },
+    };
     const datasets = [];
-    if (pd1.some((v) => v != null)) {
+    const activePd = pdByHorizon[horizon] || pd1;
+    const activeCol = colorByHorizon[horizon] || colorByHorizon[1];
+    if (activePd.some((v) => v != null)) {
       datasets.push({
-        label: 'PD 1y (%)',
-        data: pd1,
-        borderColor: Theme.c('red-strong'),   // red — imminent risk
-        backgroundColor: horizon === 1 ? Theme.c('red-text', 0.14) : 'transparent',
-        borderWidth: horizon === 1 ? 2.4 : 1.5,
+        label: `PD ${horizon}y (%)`,
+        data: activePd,
+        borderColor: activeCol.stroke,
+        backgroundColor: activeCol.fill,
+        borderWidth: 2.4,
         tension: 0.2, spanGaps: true, pointRadius: 1.6,
-        fill: horizon === 1, yAxisID: 'y',
-      });
-    }
-    if (pd3.some((v) => v != null)) {
-      datasets.push({
-        label: 'PD 3y (%)',
-        data: pd3,
-        borderColor: Theme.c('amber'),   // amber — medium-term stress
-        backgroundColor: horizon === 3 ? Theme.c('amber', 0.14) : 'transparent',
-        borderWidth: horizon === 3 ? 2.4 : 1.5,
-        tension: 0.2, spanGaps: true, pointRadius: 1.4,
-        fill: horizon === 3, yAxisID: 'y',
-      });
-    }
-    if (pd5.some((v) => v != null)) {
-      datasets.push({
-        label: 'PD 5y (%)',
-        data: pd5,
-        borderColor: Theme.c('blue'),   // blue — structural fragility
-        backgroundColor: horizon === 5 ? Theme.c('blue', 0.14) : 'transparent',
-        borderWidth: horizon === 5 ? 2.4 : 1.5,
-        tension: 0.2, spanGaps: true, pointRadius: 1.4,
-        fill: horizon === 5, yAxisID: 'y',
+        fill: true, yAxisID: 'y',
       });
     }
     // If the API only returned a scalar model_pd (legacy fit before
@@ -1278,7 +1280,12 @@
         maintainAspectRatio: false,
         scales: {
           y: {
-            beginAtZero: true,
+            // Pin to 0-100% so the scale stops flipping between IG
+            // (previously 0-5%) and distressed (0-100%) sovereigns.
+            // Keeps the 50% crisis line and the horizon-coloured
+            // threshold band visible on every chart.
+            min: 0,
+            max: 100,
             position: 'left',
             ticks: { callback: (v) => `${v}%`, color: Theme.c('ink-3'), font: { size: 10 } },
             title: { display: true, text: `PD ${horizon}y`, color: Theme.c('ink'), font: { size: 11 } },
@@ -1309,8 +1316,20 @@
               afterBody(ctxs) {
                 if (!ctxs || !ctxs.length) return '';
                 const yr = parseInt(ctxs[0].label, 10);
+                const idx = ctxs[0].dataIndex;
+                // Term-structure rows for the two inactive horizons
+                // (the active one is already in the main tooltip body).
+                const termRows = [];
+                for (const h of [1, 3, 5]) {
+                  if (h === horizon) continue;
+                  const series = pdByHorizon[h];
+                  const v = series && series[idx];
+                  if (v != null) termRows.push(`PD ${h}y: ${v.toFixed(1)}%`);
+                }
                 const ev = eventBands.filter((b) => yr >= b.start && yr <= b.end);
-                return ev.length ? ev.map((e) => `In default: ${e.label}`) : '';
+                const evRows = ev.length ? ev.map((e) => `In default: ${e.label}`) : [];
+                const combined = termRows.concat(evRows);
+                return combined.length ? combined : '';
               },
             },
           },
@@ -1319,5 +1338,16 @@
       plugins: [eventBandsPlugin],
     });
   }
+
+  // Theme-change listener. Theme.c(...) colors resolve at chart
+  // construction time, so toggling the site theme otherwise leaves
+  // stale colors until the user clicks a horizon toggle. Re-renders
+  // the chart from the last cached payload when the custom
+  // 'themechange' event fires.
+  window.addEventListener('themechange', () => {
+    if (_lastHistoryPayload && historyChart) {
+      renderHistoryChart(_lastHistoryPayload);
+    }
+  });
 
 })();
