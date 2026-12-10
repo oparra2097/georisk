@@ -2,7 +2,7 @@
 {% block title %}Commodities — Parra Macro{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/commodities.css') }}?v=10">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/commodities.css') }}?v=11">
 {% endblock %}
 
 {% block content %}
@@ -35,7 +35,7 @@
     <header class="co-commentary-header">
       <div>
         <h2 class="co-commentary-title">Desk notes</h2>
-        <p class="co-commentary-sub">AI-generated per-commodity thesis + risks, anchored on our forecast and the Street consensus. Refreshed weekly (Monday 08:15 UTC) and on every monthly model refit.</p>
+        <p class="co-commentary-sub">Per-commodity thesis + risks, anchored on our forecast and the Street consensus. Refreshed weekly (Monday 08:15 UTC) and on every monthly model refit. AI-authored when Claude is reachable; falls back to a quantitative template (labeled on each card) otherwise.</p>
       </div>
       <div class="co-commentary-meta" id="co-commentary-meta"></div>
     </header>
@@ -215,6 +215,8 @@
     const confidence = (cm.confidence || 'medium').toLowerCase();
     const confClass = `co-conf-${confidence}`;
     const confLabel = confidence.charAt(0).toUpperCase() + confidence.slice(1);
+    const source = entry.commentary_source || 'llm';
+    const isTemplate = source === 'template';
 
     const tails = (cm.tailwinds || []).map((t) => `<li>${escapeHtml(t)}</li>`).join('');
     const risks = (cm.risks || []).map((t) => `<li>${escapeHtml(t)}</li>`).join('');
@@ -228,14 +230,23 @@
         </span>`
       : (inputs.bank_count === 0 ? '<span class="co-div-chip div-missing">No consensus on file</span>' : '');
 
+    const sourceChip = isTemplate
+      ? '<span class="co-source-chip co-source-template" title="LLM unavailable — quantitative-only template">Template</span>'
+      : '<span class="co-source-chip co-source-llm" title="Claude-authored">AI</span>';
+
+    const stampSuffix = isTemplate
+      ? ` · <span class="co-template-flag">Template (LLM unavailable)</span>`
+      : '';
+
     return `
-      <article class="co-commentary-card">
+      <article class="co-commentary-card ${isTemplate ? 'co-commentary-card-template' : ''}">
         <header class="co-commentary-card-header">
           <div class="co-commentary-card-title">
             <h3>${escapeHtml(name)}</h3>
             <span class="co-commentary-group">${escapeHtml(entry.group || '')}</span>
           </div>
           <div class="co-commentary-card-flags">
+            ${sourceChip}
             ${divChip}
             <span class="co-conf-chip ${confClass}" title="Model confidence">${escapeHtml(confLabel)}</span>
           </div>
@@ -256,7 +267,7 @@
           <p>${escapeHtml(cm.consensus_stance || '')}</p>
         </div>
         <footer class="co-commentary-card-footer">
-          <span class="co-commentary-stamp">Generated ${escapeHtml(generated)} · ${inputs.bank_count || 0} banks on file</span>
+          <span class="co-commentary-stamp">Generated ${escapeHtml(generated)} · ${(inputs.bank_count || 0)} banks on file${stampSuffix}</span>
         </footer>
       </article>
     `;

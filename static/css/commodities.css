@@ -619,6 +619,33 @@ body.co-modal-open {
   color: var(--co-bad, #ef4444);
 }
 
+/* Source chip — distinguishes LLM-authored notes from template fallbacks */
+.co-source-chip {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 3px;
+}
+.co-source-chip.co-source-llm {
+  background: color-mix(in srgb, var(--co-accent, #3b82f6) 15%, transparent);
+  color: var(--co-accent, #3b82f6);
+}
+.co-source-chip.co-source-template {
+  background: color-mix(in srgb, var(--co-text, #94a3b8) 10%, transparent);
+  color: var(--co-text-mute);
+}
+
+/* Template-generated card is slightly muted so AI vs template is obvious */
+.co-commentary-card-template {
+  border-style: dashed;
+}
+.co-template-flag {
+  color: var(--co-text-mute);
+  font-style: italic;
+}
+
 .co-commentary-thesis {
   font-size: 13px;
   line-height: 1.5;

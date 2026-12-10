@@ -35,7 +35,7 @@ os.makedirs(CACHE_DIR, exist_ok=True)
 
 # Bump when the prompt / schema / model changes so previously cached entries
 # (including failure records) are regenerated instead of served stale.
-COMMENTARY_SCHEMA = 3
+COMMENTARY_SCHEMA = 4
 
 # Analyst-maintained narrative hints per commodity. These are passed to the
 # LLM alongside the quantitative context so the generated notes reflect
@@ -413,6 +413,10 @@ def _is_cache_fresh(entry: Optional[dict], ctx_key: str) -> bool:
         return False
     if entry.get('context_key') != ctx_key:
         return False
+    # A cache entry with no commentary (pre-template-fallback failure) is
+    # never fresh — we want to retry and at least get template output.
+    if not entry.get('commentary'):
+        return False
     generated_at = entry.get('generated_at_epoch', 0)
     if time.time() - generated_at > STALE_AFTER_SEC:
         return False
@@ -450,9 +454,11 @@ def generate_commentary(commodity: str, *, force: bool = False) -> Optional[dict
         result, err = _call_claude(ctx)
         now = datetime.now(timezone.utc)
         if not result:
-            # Preserve previous good content if we have it; bump failure count
-            # and record the actual error so we can diagnose without digging
-            # through logs.
+            # Record the failure, but ALSO generate a template-based narrative
+            # from the quantitative context so the Desk Notes section always
+            # has substantive content even when Claude is unavailable
+            # (credit exhausted, rate limited, network blocked).
+            template_result = _template_commentary(ctx)
             failure_count = (cached.get('failure_count', 0) if cached else 0) + 1
             if cached and cached.get('commentary'):
                 cached['failure_count'] = failure_count
@@ -460,14 +466,16 @@ def generate_commentary(commodity: str, *, force: bool = False) -> Optional[dict
                 cached['last_error'] = err
                 _save_cached(commodity, cached)
                 return cached
-            # No previous content — write a minimal failure record
+            # No previous LLM content — write a template record flagged as
+            # fallback so the UI can label it accordingly.
             payload = {
                 'commodity': commodity,
                 'group': ctx['group'],
                 'generated_at': now.isoformat(),
                 'generated_at_epoch': time.time(),
                 'context_key': ctx_key,
-                'commentary': None,
+                'commentary': template_result,
+                'commentary_source': 'template',
                 'failure_count': failure_count,
                 'last_failure_at': now.isoformat(),
                 'last_error': err,
@@ -483,6 +491,7 @@ def generate_commentary(commodity: str, *, force: bool = False) -> Optional[dict
             'context_key': ctx_key,
             'failure_count': 0,
             'commentary': result,
+            'commentary_source': 'llm',
             'inputs': {
                 'spot': ctx.get('latest_close'),
                 'unit': ctx.get('unit'),
@@ -496,6 +505,109 @@ def generate_commentary(commodity: str, *, force: bool = False) -> Optional[dict
         }
         _save_cached(commodity, payload)
         return payload
+
+
+# ──────────────────────────────────────────────────────────────────────
+# Template fallback — runs when the LLM is unavailable
+# ──────────────────────────────────────────────────────────────────────
+
+def _template_commentary(ctx: dict) -> dict:
+    """Build a quantitative-only desk-note from the context dict.
+
+    Used when the Claude call fails (credit exhausted, rate limit, network
+    blocked). The result has the same shape the LLM would have produced
+    so the UI can render it identically, but confidence is capped at
+    'low' since there's no qualitative reasoning layer.
+    """
+    commodity = ctx.get('commodity', 'this commodity')
+    unit = ctx.get('unit', '')
+    spot = ctx.get('latest_close')
+    base = ctx.get('our_forecast_base') or {}
+    horizons = list(base.keys())
+    last_horizon = horizons[-1] if horizons else None
+    first_horizon = horizons[0] if horizons else None
+    narratives = ctx.get('scenario_narratives') or {}
+    cm = ctx.get('consensus_medians') or {}
+
+    def _fmt(v):
+        if v is None or not isinstance(v, (int, float)):
+            return '—'
+        if abs(v) >= 1000:
+            return f'{v:,.0f}'
+        if abs(v) >= 100:
+            return f'{v:.1f}'
+        return f'{v:.2f}'
+
+    # Thesis — direction + magnitude vs spot + consensus stance
+    thesis_parts = []
+    if spot is not None and last_horizon and base.get(last_horizon) is not None:
+        last_val = base[last_horizon]
+        change_pct = ((last_val - spot) / abs(spot)) * 100 if spot else 0
+        direction = 'higher' if change_pct > 2 else ('lower' if change_pct < -2 else 'roughly flat')
+        thesis_parts.append(
+            f"Base case sees {commodity} trading {direction} at {_fmt(last_val)} {unit} "
+            f"by {last_horizon} vs {_fmt(spot)} {unit} spot "
+            f"({change_pct:+.1f}%)."
+        )
+
+    # Consensus stance line
+    divs = ctx.get('divergence_pct') or {}
+    if divs and first_horizon and divs.get(first_horizon) is not None:
+        d = divs[first_horizon]
+        stance = 'in-line with' if abs(d) < 2 else ('above' if d > 0 else 'below')
+        consensus_stance = (
+            f"We sit {stance} consensus median at {first_horizon} "
+            f"({d:+.1f}%, {ctx.get('bank_count', 0)} banks on file)."
+        )
+        if abs(d) >= 5:
+            thesis_parts.append(
+                f"Meaningful divergence vs the Street — see risks."
+            )
+    else:
+        consensus_stance = (
+            f"No bank consensus on file for this commodity; stance against "
+            f"the Street cannot be computed."
+        )
+
+    # Tailwinds + risks — pull from the group's scenario narratives
+    tailwinds = []
+    risks = []
+    # In Agri/Metals: Bull row supports bullish, Bear supports bearish
+    # In Oil & Gas: Worst Case supports bullish price (geopolitical), Base supports normal
+    for sn, txt in narratives.items():
+        if not txt:
+            continue
+        s_lower = sn.lower()
+        if 'bull' in s_lower or 'worst' in s_lower or 'severe' in s_lower:
+            risks.append(f"{sn}: {txt}")
+        elif 'bear' in s_lower:
+            tailwinds.append(f"{sn}: {txt}")
+        elif 'base' in s_lower and not tailwinds:
+            tailwinds.append(f"{sn} scenario: {txt}")
+    if not tailwinds:
+        tailwinds.append(
+            f"Model fit uses SARIMAX(1,0,1) + GARCH(1,1) on 10y of daily "
+            f"closes; energy forecasts additionally shrunk toward the "
+            f"futures curve and metals toward the 15-20y CAGR trend."
+        )
+    if not risks:
+        risks.append(
+            "No specific upside catalysts encoded in the scenario "
+            "narratives for this commodity."
+        )
+
+    # Narrative hint from NARRATIVE_HINTS, if any
+    hint = ctx.get('narrative_hint')
+    if hint:
+        risks.insert(0, f"Analyst context: {hint[:200]}{'…' if len(hint) > 200 else ''}")
+
+    return {
+        'thesis': ' '.join(thesis_parts) or f"Quantitative view for {commodity}; no spot anchor available.",
+        'tailwinds': tailwinds[:3],
+        'risks': risks[:3],
+        'consensus_stance': consensus_stance,
+        'confidence': 'low',
+    }
 
 
 def get_commentary(commodity: str) -> Optional[dict]:
