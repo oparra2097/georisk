@@ -40,25 +40,17 @@ em_rates_bp = Blueprint('em_rates', __name__)
 from backend.data_sources._cache import cached
 
 
-@cached(namespace='us_target_mid', ttl=6 * 3600, disk=True)
-def _get_current_target_mid() -> float:
-    """Current fed funds target range midpoint in %.
+# Mid of the 4.00-4.25 range set at the Dec 9, 2026 FOMC (+25bp).
+# Used only when there is no override and FRED can't be reached.
+# Update it each time the Fed moves.
+_FALLBACK_TARGET_MID = 4.125
 
-    Priority:
-      1. ``FED_TARGET_MID_OVERRIDE`` env var (or ``Config`` attribute)
-         — manual escape hatch. Set this whenever the Fed moves and
-         the FRED path stops matching reality. Overrides FRED.
-      2. FRED ``DFEDTARU`` + ``DFEDTARL`` / 2 (official target range).
-      3. FRED ``DFF`` (effective rate — usually within 10bp of midpoint).
-      4. Hardcoded default ``3.875`` (mid of 3.75-4.00 post-Sept 2026
-         cut). Refresh this the next time the Fed moves.
 
-    Cached 6h on disk so ``/fedwatch`` and ``/edge`` don't triple-hit
-    FRED per request.
-    """
+def _target_mid_override() -> Optional[float]:
+    """``FED_TARGET_MID_OVERRIDE`` env var (or ``Config`` attribute): manual
+    escape hatch for a Fed move FRED hasn't published yet."""
     import os
 
-    # 1. Manual override
     override = os.environ.get('FED_TARGET_MID_OVERRIDE', '').strip()
     if not override:
         try:
@@ -71,8 +63,18 @@ def _get_current_target_mid() -> float:
             return float(override)
         except (TypeError, ValueError):
             logger.warning(f'FED_TARGET_MID_OVERRIDE={override!r} not a float; ignoring')
+    return None
 
-    # 2. FRED official target range
+
+@cached(namespace='us_target_mid', ttl=6 * 3600, disk=True)
+def _fred_target_mid() -> float:
+    """Fed funds target midpoint from FRED, cached 6h on disk.
+
+    Raises when FRED is unreachable (e.g. no API key) instead of guessing,
+    so a fallback value is never cached, committed by the refresh workflow,
+    or preferred over a real reading on the live site.
+    """
+    # Official target range
     try:
         _, up = fred_client.fetch_latest_value('DFEDTARU')
         _, lo = fred_client.fetch_latest_value('DFEDTARL')
@@ -81,7 +83,7 @@ def _get_current_target_mid() -> float:
     except Exception as e:  # noqa: BLE001
         logger.debug(f'DFEDTARU/DFEDTARL lookup failed: {e}')
 
-    # 3. FRED effective rate
+    # Effective rate (usually within 10bp of the midpoint)
     try:
         _, dff = fred_client.fetch_latest_value('DFF')
         if dff is not None:
@@ -89,10 +91,32 @@ def _get_current_target_mid() -> float:
     except Exception as e:  # noqa: BLE001
         logger.debug(f'DFF lookup failed: {e}')
 
-    # 4. Hardcoded fallback — mid of the current 3.75-4.00 range.
-    # BUMP THIS EACH TIME THE FED MOVES if you can't rely on FRED being
-    # reachable + fresh. Also settable via FED_TARGET_MID_OVERRIDE.
-    return 3.875
+    raise RuntimeError('FRED target range unavailable')
+
+
+def _get_current_target_mid() -> float:
+    """Current fed funds target range midpoint in %.
+
+    Priority: ``FED_TARGET_MID_OVERRIDE`` → FRED (``DFEDTARU``/``DFEDTARL``
+    midpoint, else ``DFF``; cached) → ``_FALLBACK_TARGET_MID``.
+    """
+    override = _target_mid_override()
+    if override is not None:
+        return override
+    try:
+        return _fred_target_mid()
+    except Exception:  # noqa: BLE001
+        return _FALLBACK_TARGET_MID
+
+
+def peek_current_target_mid() -> tuple:
+    """``(hit, value)`` without fetching, for server-side rendering: the
+    override if set, else the cached FRED value if fresh."""
+    from backend.data_sources._cache import cache_peek
+    override = _target_mid_override()
+    if override is not None:
+        return True, override
+    return cache_peek(_fred_target_mid)
 
 
 def _interpolate_p50(model_bands: list[dict], meeting_iso: str) -> Optional[float]:

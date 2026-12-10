@@ -191,9 +191,9 @@ def create_app():
             from backend.data_sources.rates_futures import get_fed_funds_curve
             from backend.rates.fedwatch import compute_fedwatch
             from backend.rates.fomc_calendar import get_upcoming_meetings
-            from backend.rates.routes import _get_current_target_mid
+            from backend.rates.routes import peek_current_target_mid
             curve_hit, curve_payload = cache_peek(get_fed_funds_curve)
-            mid_hit, target_mid = cache_peek(_get_current_target_mid)
+            mid_hit, target_mid = peek_current_target_mid()
             if curve_hit and mid_hit:
                 meetings = get_upcoming_meetings(n=8)
                 data['fedwatch'] = {
@@ -216,10 +216,10 @@ def create_app():
         # for the client fetch to populate.
         try:
             from backend.data_sources.rates_futures import get_fed_funds_curve
-            from backend.rates.routes import _get_current_target_mid
+            from backend.rates.routes import peek_current_target_mid
             from backend.rates.routes import compute_edge
             curve_hit, _ = cache_peek(get_fed_funds_curve)
-            mid_hit, _ = cache_peek(_get_current_target_mid)
+            mid_hit, _ = peek_current_target_mid()
             # Macro model bootstrap isn't via @cached — skip the SSR
             # path for edge entirely if either curve or mid is cold.
             # The compute_edge function will still work from the client
