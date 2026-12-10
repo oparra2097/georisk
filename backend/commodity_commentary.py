@@ -35,7 +35,7 @@ os.makedirs(CACHE_DIR, exist_ok=True)
 
 # Bump when the prompt / schema / model changes so previously cached entries
 # (including failure records) are regenerated instead of served stale.
-COMMENTARY_SCHEMA = 4
+COMMENTARY_SCHEMA = 5
 
 # Analyst-maintained narrative hints per commodity. These are passed to the
 # LLM alongside the quantitative context so the generated notes reflect
