@@ -71,6 +71,7 @@ from backend.data_centers.securitizations.routes import securitizations_bp
 from backend.data_centers.private_credit.routes import private_credit_bp
 from backend.credit_default.routes import credit_default_bp
 from backend.rates.routes import us_rates_bp, em_rates_bp
+from backend.series.routes import series_bp
 
 
 def social_or_login_required(view):
@@ -157,6 +158,7 @@ def create_app():
     app.register_blueprint(credit_default_bp, url_prefix='/api/credit-default')
     app.register_blueprint(us_rates_bp, url_prefix='/api/us-rates')
     app.register_blueprint(em_rates_bp, url_prefix='/api/em-rates')
+    app.register_blueprint(series_bp)  # /api/series/* (data engine)
     app.register_blueprint(auth_bp, url_prefix='/auth')
     app.register_blueprint(sharing_bp)  # /og/* routes (public, no auth)
 
@@ -251,6 +253,10 @@ def create_app():
     @app.route('/data')
     @app.route('/data/<path:subpath>')
     def data(subpath=None):
+        # /data is the series engine; /data/<category>/<dataset> keeps the
+        # hand-built curated views (and every link already shared to them).
+        if not subpath:
+            return render_template('data_engine.html', active_page='data')
         authenticated = current_user.is_authenticated if current_user else False
         has_insurance = current_user.has_insurance_access() if authenticated else False
         return render_template('data.html', active_page='data',

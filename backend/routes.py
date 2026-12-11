@@ -891,6 +891,148 @@ def macro_vitals():
     return jsonify({'gdpnow': gdpnow, 'inflation': inflation})
 
 
+@api_bp.route('/home/export')
+def export_home_excel():
+    """Everything on the homepage as one workbook.
+
+    Calls the same endpoints the homepage reads, so the numbers match what
+    visitors see. Each sheet is built independently; a source that is down
+    shows as "unavailable" without blocking the rest.
+    """
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    from openpyxl.utils import get_column_letter
+    from backend.rates.routes import fedwatch as fedwatch_view, compute_edge, peek_current_target_mid
+    from backend.credit_default.bond_trades import get_bond_trades
+    from backend.data_sources._cache import cache_peek
+    from backend.data_sources.rates_futures import get_fed_funds_curve
+
+    def call(view, path, qs=None):
+        with current_app.test_request_context(path, query_string=qs or {}):
+            resp = view()
+            return resp.get_json() if hasattr(resp, 'get_json') else None
+
+    def safe(fn):
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001
+            current_app.logger.warning(f'home export section failed: {e}')
+            return None
+
+    # The Fed and calls sections build models when their caches are cold
+    # (minutes, not seconds), so like the homepage's server render they are
+    # only included when already cached; the refresh workflow keeps them warm.
+    curve_hit, _ = safe(lambda: cache_peek(get_fed_funds_curve)) or (False, None)
+    mid_hit, _ = safe(peek_current_target_mid) or (False, None)
+    _, trades = safe(lambda: cache_peek(get_bond_trades, top_n=3, min_edge_pct=0.5)) or (False, None)
+
+    vitals = safe(lambda: call(macro_vitals, '/api/macro/vitals')) or {}
+    releases = safe(lambda: call(us_releases_summary, '/api/releases/us')) or {}
+    fw = (safe(lambda: call(fedwatch_view, '/api/us-rates/fedwatch')) if curve_hit else None) or {}
+    edge = (safe(lambda: compute_edge(top_n=1)) if curve_hit and mid_hit else None) or {}
+    markets = (safe(get_market_data) or {}).get('markets') or []
+    trades = trades or {}
+
+    bold, title_font = Font(bold=True), Font(bold=True, size=13)
+    muted = Font(italic=True, color='666666')
+    wb = Workbook()
+
+    def sheet(name, title, widths):
+        ws = wb.active if wb.active.title == 'Sheet' else wb.create_sheet()
+        ws.title = name
+        ws.cell(1, 1, title).font = title_font
+        ws.cell(2, 1, f'parramacro.com · generated {datetime.utcnow():%Y-%m-%d %H:%M} UTC').font = muted
+        for i, w in enumerate(widths, 1):
+            ws.column_dimensions[get_column_letter(i)].width = w
+        return ws
+
+    def rows(ws, start, header, data):
+        for c, h in enumerate(header, 1):
+            ws.cell(start, c, h).font = bold
+        for r, vals in enumerate(data, start + 1):
+            for c, v in enumerate(vals, 1):
+                ws.cell(r, c, v)
+        if not data:
+            ws.cell(start + 1, 1, 'unavailable').font = muted
+        return start + max(len(data), 1) + 2
+
+    # Summary: headline numbers, US releases, Fed outlook
+    ws = sheet('Summary', 'Parra Macro: homepage data', [34, 22, 16, 30])
+    g = vitals.get('gdpnow') or {}
+    infl = vitals.get('inflation') or {}
+    head = []
+    if g:
+        head.append(['Atlanta Fed GDPNow (real GDP, % saar)', g.get('quarter'), g.get('value'), 'FRED GDPNOW'])
+    for key, label, src in (('us', 'US CPI, % y/y', 'BLS'), ('uk', 'UK CPI, % y/y', 'ONS'),
+                            ('ea', 'Euro area HICP, % y/y', 'Eurostat')):
+        if infl.get(key):
+            head.append([label, infl[key]['month'], infl[key]['yoy'], src])
+    r = rows(ws, 4, ['Headline', 'Period', 'Value', 'Source'], head)
+
+    jobs, cpi = releases.get('jobs') or {}, releases.get('cpi') or {}
+    rel = []
+    if jobs:
+        rel += [['Nonfarm payrolls, change (k)', jobs.get('month'), jobs.get('payrolls_change'), 'BLS'],
+                ['Unemployment rate, %', jobs.get('month'), jobs.get('unemployment'), 'BLS'],
+                ['Unemployment rate, change (pp)', jobs.get('month'), jobs.get('unemployment_change'), 'BLS'],
+                ['Average hourly earnings, % y/y', jobs.get('month'), jobs.get('wages_yoy'), 'BLS'],
+                ['Next jobs report', (jobs.get('next_release') or {}).get('release_date'), None, 'BLS']]
+    if cpi:
+        rel += [['CPI headline, % y/y', cpi.get('month'), cpi.get('headline_yoy'), 'BLS'],
+                ['CPI headline, % m/m', cpi.get('month'), cpi.get('headline_mom'), 'BLS'],
+                ['CPI core, % y/y', cpi.get('month'), cpi.get('core_yoy'), 'BLS'],
+                ['CPI core, % m/m', cpi.get('month'), cpi.get('core_mom'), 'BLS'],
+                ['Next CPI release', (cpi.get('next_release') or {}).get('release_date'), None, 'BLS']]
+    r = rows(ws, r, ['Latest US releases', 'Period', 'Value', 'Source'], rel)
+
+    fed = []
+    mid = fw.get('target_mid')
+    if mid is not None:
+        fed.append(['Fed funds target range', f'{mid - 0.125:.2f}–{mid + 0.125:.2f}%', mid, 'midpoint'])
+    grid = [g_ for g_ in (fw.get('grid') or []) if g_.get('probs')]
+    if grid:
+        nxt = grid[0]
+        top = max(nxt['probs'].items(), key=lambda kv: kv[1])
+        fed.append(['Next FOMC meeting', nxt.get('meeting_date'), None, ''])
+        fed.append(['Market implies (most likely)', top[0], round(top[1] * 100, 1), '% probability'])
+        model = next((e for e in (edge.get('edges') or []) if e.get('meeting_date') == nxt.get('meeting_date')), None)
+        if model and model.get('model_post_rate') is not None and nxt.get('pre_rate') is not None:
+            fed.append(['Model implies (post-meeting rate)', nxt.get('meeting_date'),
+                        round(model['model_post_rate'], 3), f'pre-meeting {nxt["pre_rate"]:.3f}%'])
+    rows(ws, r, ['Fed outlook', 'Detail', 'Value', 'Note'], fed)
+
+    # Fed outlook: full probability grid
+    buckets = sorted({k for g_ in grid for k in g_['probs']},
+                     key=lambda k: 0 if k == 'hold' else float(k.replace('bp', '')))
+    ws = sheet('Fed outlook', 'FOMC meeting probabilities (fed funds futures)', [14, 12, 12, 12] + [10] * len(buckets))
+    rows(ws, 4, ['Meeting', 'Pre-rate %', 'Post-rate %', 'Δ bp'] + [f'P({b})' for b in buckets],
+         [[g_.get('meeting_date'), g_.get('pre_rate'), g_.get('post_rate'), g_.get('delta_bp')]
+          + [round(g_['probs'].get(b, 0) * 100, 1) for b in buckets] for g_ in grid])
+
+    # Market indicators (same feed as the homepage tables)
+    ws = sheet('Markets', 'Market indicators (Yahoo Finance)', [24, 12, 12, 12, 12, 10])
+    rows(ws, 4, ['Name', 'Symbol', 'Group', 'Last', 'Change', 'Change %'],
+         [[m.get('name'), m.get('symbol'), m.get('group'), m.get('price'), m.get('change'), m.get('change_pct')]
+          for m in markets])
+
+    # This week's calls
+    ws = sheet("This week's calls", 'Sovereign bond calls: model vs market default probability',
+               [8, 22, 10, 12, 12, 12, 10, 12])
+    calls = [('LONG', t) for t in (trades.get('longs') or [])] + [('SHORT', t) for t in (trades.get('shorts') or [])]
+    rows(ws, 4, ['Side', 'Country', 'Rating', 'Model PD %', 'Market PD %', 'Spread bp', 'Edge pp', 'Yield as of'],
+         [[side, t.get('name') or t.get('iso3'), t.get('pm_notch'),
+           round(t['model_pd'] * 100, 2) if t.get('model_pd') is not None else None,
+           round(t['market_pd'] * 100, 2) if t.get('market_pd') is not None else None,
+           t.get('spread_bps'), t.get('edge_pp'), t.get('as_of')] for side, t in calls])
+
+    buf = BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return send_file(buf, as_attachment=True,
+                     download_name=f'parramacro-homepage-{datetime.utcnow():%Y%m%d}.xlsx',
+                     mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+
+
 @api_bp.route('/labor-market/us/refresh', methods=['POST'])
 def labor_market_us_refresh():
     """Clear BLS + FRED + bridge-model caches and recompute on next request."""

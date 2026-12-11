@@ -72,6 +72,11 @@ body.page-home {
     margin: 0 0 14px;
 }
 
+.hv-dateline-dl {
+    margin-left: 12px;
+    white-space: nowrap;
+}
+
 .hv-title {
     font-family: var(--font-serif);
     font-size: clamp(30px, 4.4vw, 44px);
