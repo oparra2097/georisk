@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}Data - Parra Macro{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="/static/css/data-engine.css?v=2">
+{% endblock %}
+
+{% block content %}
+<div class="de">
+  <header class="de-head">
+    <h1>Data</h1>
+    <p>Search thousands of series from FRED, BLS, ONS, Eurostat, the IMF, the World Bank and markets.
+       Add them to the chart, transform them, and download the result.</p>
+  </header>
+
+  <div class="de-layout">
+    <!-- Finder: search, browse, curated views -->
+    <aside class="de-finder" aria-label="Find data">
+      <div class="de-search">
+        <input id="de-q" type="search" autocomplete="off" spellcheck="false"
+               placeholder="Search, e.g. uk cpi, brazil policy rate, 10y yield"
+               aria-label="Search series">
+      </div>
+      <div class="de-tabs" role="tablist">
+        <button role="tab" class="de-tab is-active" data-tab="search">Search</button>
+        <button role="tab" class="de-tab" data-tab="browse">Browse</button>
+        <button role="tab" class="de-tab" data-tab="curated">Curated views</button>
+      </div>
+
+      <section class="de-pane" data-pane="search">
+        <div class="de-facets" id="de-facets"></div>
+        <div class="de-count" id="de-count"></div>
+        <ul class="de-results" id="de-results"></ul>
+        <button class="de-more" id="de-more" hidden>More results</button>
+      </section>
+
+      <section class="de-pane" data-pane="browse" hidden>
+        <div id="de-browse" class="de-browse"></div>
+      </section>
+
+      <section class="de-pane" data-pane="curated" hidden>
+        <p class="de-note">Hand-built dashboards with their own charts, maps and tables.</p>
+        <div id="de-curated" class="de-browse"></div>
+      </section>
+    </aside>
+
+    <!-- Workspace: series list + chart/table -->
+    <section class="de-work" aria-label="Selected series">
+      <div class="de-toolbar">
+        <div class="de-group" role="group" aria-label="Date range" id="de-range">
+          <button data-range="1y">1Y</button><button data-range="3y">3Y</button>
+          <button data-range="5y">5Y</button><button data-range="10y">10Y</button>
+          <button data-range="20y">20Y</button><button data-range="max">Max</button>
+        </div>
+        <label class="de-select">Frequency
+          <select id="de-freq">
+            <option value="">Native</option><option value="W">Weekly</option>
+            <option value="M">Monthly</option><option value="Q">Quarterly</option>
+            <option value="A">Annual</option>
+          </select>
+        </label>
+        <label class="de-select" id="de-how-wrap">Using
+          <select id="de-how"><option value="mean">Average</option><option value="last">Last</option></select>
+        </label>
+        <div class="de-group" role="group" aria-label="View" id="de-view">
+          <button data-view="chart">Chart</button><button data-view="table">Table</button>
+        </div>
+        <div class="de-actions">
+          <button id="de-xlsx" title="Download as Excel">Excel</button>
+          <button id="de-csv" title="Download as CSV">CSV</button>
+          <button id="de-png" title="Download chart as PNG">PNG</button>
+          <button id="de-link" title="Copy a link to this view">Copy link</button>
+        </div>
+      </div>
+
+      <table class="de-list" id="de-list" hidden>
+        <thead><tr><th></th><th>Series</th><th>Transform</th><th>Axis</th><th class="num">Latest</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+
+      <div class="de-empty" id="de-empty">
+        <h2>Pick some series to start</h2>
+        <p>Search on the left and click a result to add it here. A few to try:</p>
+        <div class="de-starters" id="de-starters"></div>
+      </div>
+
+      <div class="de-chart" id="de-chart-wrap" hidden>
+        <canvas id="de-chart"></canvas>
+        <div class="de-status" id="de-status" hidden></div>
+      </div>
+      <div class="de-table-wrap" id="de-table-wrap" hidden></div>
+      <p class="de-foot" id="de-foot"></p>
+    </section>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/vendor/chart.umd.js"></script>
+<script src="/static/js/data-catalog.js?v=31"></script>
+<script src="/static/js/chart-export.js"></script>
+<script src="/static/js/data-engine.js?v=3"></script>
+{% endblock %}
