@@ -31,7 +31,12 @@ def search():
 
 
 def _requested():
-    ids = [i.strip() for i in request.args.get('ids', '').split(',') if i.strip()][:MAX_SERIES]
+    ids = []
+    for i in request.args.get('ids', '').split(','):
+        i = i.strip()
+        if i and i not in ids:
+            ids.append(i)
+    ids = ids[:MAX_SERIES]
     ts = [t.strip() for t in request.args.get('t', '').split(',')]
     freq = request.args.get('freq', '').strip().upper() or None
     if freq and freq not in engine.FREQ_PANDAS:
@@ -39,18 +44,39 @@ def _requested():
     how = request.args.get('how', 'mean') if request.args.get('how') in ('mean', 'last', 'sum') else 'mean'
     start = request.args.get('start') or None
     end = request.args.get('end') or None
+
+    def transform_for(i):
+        t = ts[i] if i < len(ts) and ts[i] else (ts[0] if len(ts) == 1 and ts[0] else 'level')
+        return t if t in engine.TRANSFORMS else 'level'
+
+    # "Index = 100" series share one base date (the latest of their first
+    # observations in range) so the lines are comparable.
+    base_date = None
+    indexed = [sid for i, sid in enumerate(ids) if transform_for(i) == 'index100']
+    if indexed:
+        firsts = []
+        for sid in indexed:
+            try:
+                firsts.append(engine.first_date(sid, start))
+            except Exception:  # noqa: BLE001
+                pass
+        firsts = [f for f in firsts if f is not None]
+        base_date = max(firsts).strftime('%Y-%m-%d') if firsts else None
+
     out, errors = [], []
     for i, sid in enumerate(ids):
-        t = ts[i] if i < len(ts) and ts[i] else (ts[0] if len(ts) == 1 and ts[0] else 'level')
-        if t not in engine.TRANSFORMS:
-            t = 'level'
         try:
-            out.append(engine.get_series(sid, t, freq, how, start, end))
+            out.append(engine.get_series(sid, transform_for(i), freq, how, start, end, base_date))
         except KeyError:
             errors.append({'id': sid, 'error': 'unknown series'})
         except Exception as e:  # noqa: BLE001
             errors.append({'id': sid, 'error': f'could not load: {e}'})
     return ids, out, errors
+
+
+def _csv_text(v):
+    """Stop spreadsheet apps treating a header as a formula."""
+    return "'" + v if isinstance(v, str) and v[:1] in ('=', '+', '-', '@', '\t', '\r') else v
 
 
 @series_bp.route('/data')
@@ -72,7 +98,7 @@ def export():
         lookup = [dict((d, v) for d, v in s['points']) for s in out]
         buf = io.StringIO()
         w = csv.writer(buf)
-        w.writerow(['date'] + [f"{s['meta']['name']} ({s['transform_label']})" for s in out])
+        w.writerow(['date'] + [_csv_text(f"{s['meta']['name']} ({s['transform_label']})") for s in out])
         for d in dates:
             w.writerow([d] + [lk.get(d, '') for lk in lookup])
         return send_file(io.BytesIO(buf.getvalue().encode('utf-8')), mimetype='text/csv',

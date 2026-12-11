@@ -2,7 +2,7 @@
 {% block title %}Data - Parra Macro{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="/static/css/data-engine.css?v=2">
+<link rel="stylesheet" href="/static/css/data-engine.css?v=5">
 {% endblock %}
 
 {% block content %}
@@ -84,9 +84,9 @@
         <div class="de-starters" id="de-starters"></div>
       </div>
 
+      <div class="de-status" id="de-status" hidden></div>
       <div class="de-chart" id="de-chart-wrap" hidden>
         <canvas id="de-chart"></canvas>
-        <div class="de-status" id="de-status" hidden></div>
       </div>
       <div class="de-table-wrap" id="de-table-wrap" hidden></div>
       <p class="de-foot" id="de-foot"></p>
@@ -98,6 +98,6 @@
 {% block scripts %}
 <script src="/static/vendor/chart.umd.js"></script>
 <script src="/static/js/data-catalog.js?v=31"></script>
-<script src="/static/js/chart-export.js"></script>
-<script src="/static/js/data-engine.js?v=3"></script>
+<script src="/static/js/chart-export.js?v=2"></script>
+<script src="/static/js/data-engine.js?v=4"></script>
 {% endblock %}

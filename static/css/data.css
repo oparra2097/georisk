@@ -203,6 +203,13 @@
     flex-wrap: wrap;
 }
 
+/* Mid-width windows: let the title and the controls bar stack instead of
+   pushing the page wider than the window. */
+@media (max-width: 1180px) {
+    .data-section-header { flex-wrap: wrap; }
+    .data-controls { flex-shrink: 1; min-width: 0; }
+}
+
 .data-select {
     background: var(--bg-secondary);
     border: 1px solid var(--border);

@@ -74,13 +74,14 @@ def countries():
     return _COUNTRIES
 
 
-def _meta(id_, name, source, region, region_code, category, frequency, unit, tags=(), priority=50):
+def _meta(id_, name, source, region, region_code, category, frequency, unit, tags=(), priority=50, note=''):
     """priority: lower sorts first among equally good search matches
-    (headline series ahead of their components)."""
+    (headline series ahead of their components). note: shown with the
+    series, e.g. limits on how much history the source provides."""
     return {
         'id': id_, 'name': name, 'source': source, 'region': region,
         'region_code': region_code, 'category': category, 'frequency': frequency,
-        'unit': unit, 'tags': list(tags), 'priority': priority,
+        'unit': unit, 'tags': list(tags), 'priority': priority, 'note': note,
     }
 
 
@@ -147,7 +148,7 @@ class WorldBankProvider:
         for rank, (code, (name, cat, unit)) in enumerate(WB_INDICATORS.items()):
             for iso, cname, region in countries():
                 yield _meta(f'wb:{code}:{iso}', f'{cname}: {name}', self.source, cname, iso,
-                            cat, 'A', unit, (code, region, 'WDI', 'annual'), rank)
+                            cat, 'A', unit, (code, region, 'WDI', 'annual'), rank, 'World Bank data from 2000.')
 
     def fetch(self, key):
         code, iso = key.rsplit(':', 1)
@@ -188,17 +189,20 @@ class CpiProvider:
                 yield _meta(f'cpi:{cc}:{k}', f'{region} {label}: {v["label"]}', source, region, rcode,
                             'Prices', 'M', unit, ('inflation', 'consumer prices', 'headline', label, k), rank)
             for k, v in comps.items():
-                if k in overview:
-                    continue
-                yield _meta(f'cpi:{cc}:{k}', f'{region} {label}: {v["label"]}', source, region, rcode,
+                # e.g. ONS "food" exists as both headline and COICOP
+                # component; give the component its own id.
+                cid = f'comp.{k}' if k in overview else k
+                yield _meta(f'cpi:{cc}:{cid}', f'{region} {label}: {v["label"]}', source, region, rcode,
                             'Prices', 'M', unit, ('inflation', 'component', label, v.get('group') or k), 20)
 
     def fetch(self, key):
         cc, k = key.split(':', 1)
+        is_comp = k.startswith('comp.')
+        k = k[5:] if is_comp else k
         for code, _r, _rc, _s, overview, comps, _u, get_overview, comp_getters in self._defs():
             if code != cc:
                 continue
-            getters = (get_overview,) if k in overview else comp_getters
+            getters = comp_getters if (is_comp or k not in overview) else (get_overview,)
             for g in getters:
                 pts = ((g() or {}).get('series') or {}).get(k)
                 if pts:
@@ -246,7 +250,8 @@ class MarketProvider:
             region = 'United States' if sym.startswith('^') and sym not in ('^N225',) else 'World'
             yield _meta(f'mkt:{sym}', info['name'], self.source, region, 'USA' if region == 'United States' else 'WLD',
                         _MARKET_CATEGORY.get(info['type'], 'Markets'), 'M', unit,
-                        (sym, info['type'], info.get('group') or '') + extra_tags.get(sym, ()), rank)
+                        (sym, info['type'], info.get('group') or '') + extra_tags.get(sym, ()), rank,
+                        'Monthly closes, last 10 years.')
 
     def fetch(self, key):
         from backend.data_sources.market_data import get_market_history
@@ -271,7 +276,8 @@ class EmProvider:
             yield _meta(f'em:cpi:{iso}', f'{name}: consumer price inflation', self.source, name, iso,
                         'Prices', 'M', '% y/y', ('inflation', 'cpi', 'EM'))
             yield _meta(f'em:yield10:{iso}', f'{name}: 10-year government bond yield', 'Yahoo Finance / central banks',
-                        name, iso, 'Rates', 'D', '%', ('bond', 'yield', '10Y', 'EM'))
+                        name, iso, 'Rates', 'D', '%', ('bond', 'yield', '10Y', 'EM'), 50,
+                        'About the last year of daily data.')
 
     def fetch(self, key):
         kind, iso = key.split(':', 1)
@@ -348,13 +354,38 @@ class FredProvider:
 
     def fetch(self, sid):
         """API when a key is configured; otherwise FRED's public CSV download."""
+        if not FRED_ID.fullmatch(sid):
+            raise KeyError(sid)
         from backend.data_sources import fred_client
         pts = []
         if fred_api_key():
             pts = _points(fred_client.fetch_series(sid, start_date='1900-01-01'))
         if not pts:
             pts = _fred_csv(sid)
+        if not pts and sid not in FRED_CORE:
+            raise KeyError(sid)       # not a FRED series (or FRED unreachable)
         return {'points': pts, 'forecast_from': None}
+
+    def series_info(self, sid):
+        """Title/units/frequency for a FRED id outside the core list (needs
+        FRED_API_KEY; None otherwise). Cached for the life of the process."""
+        if sid in _INFO_CACHE:
+            return _INFO_CACHE[sid]
+        key = fred_api_key()
+        info = None
+        if key and FRED_ID.fullmatch(sid):
+            import requests
+            try:
+                r = requests.get('https://api.stlouisfed.org/fred/series', timeout=10, params={
+                    'series_id': sid, 'api_key': key, 'file_type': 'json'})
+                if r.ok and r.json().get('seriess'):
+                    x = r.json()['seriess'][0]
+                    info = {'name': x.get('title') or sid, 'unit': x.get('units_short') or x.get('units') or '',
+                            'frequency': _FREQ_SHORT.get(x.get('frequency'), '')}
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f'FRED series info failed for {sid}: {e}')
+        _INFO_CACHE[sid] = info
+        return info
 
     def search_remote(self, q, limit=25):
         """Search all of FRED (needs FRED_API_KEY). Returns meta dicts."""
@@ -382,14 +413,16 @@ class FredProvider:
         return out
 
 
+FRED_ID = re.compile(r'[A-Za-z0-9_.]{1,40}')
 _CSV_CACHE = {}
+_INFO_CACHE = {}
 
 
 def _fred_csv(sid):
     import time
     import requests
     hit = _CSV_CACHE.get(sid)
-    if hit and time.time() - hit[0] < 6 * 3600:
+    if hit and time.time() - hit[0] < (6 * 3600 if hit[1] else 3600):
         return hit[1]
     try:
         r = requests.get('https://fred.stlouisfed.org/graph/fredgraph.csv', params={'id': sid}, timeout=20)
@@ -406,8 +439,8 @@ def _fred_csv(sid):
     except Exception as e:  # noqa: BLE001
         logger.warning(f'FRED CSV fetch failed for {sid}: {e}')
         pts = []
-    if pts:
-        _CSV_CACHE[sid] = (time.time(), pts)
+    if pts or sid not in FRED_CORE:
+        _CSV_CACHE[sid] = (time.time(), pts)    # misses (bad ids) cached for an hour
     return pts
 
 

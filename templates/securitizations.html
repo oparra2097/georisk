@@ -21,7 +21,10 @@
   .sec-card h3 { font-size: 13px; font-weight: 600; margin: 0 0 10px; text-transform: uppercase; letter-spacing: 0.03em; color: var(--ink-2); }
 
   .sec-layout { display: grid; grid-template-columns: minmax(0,2fr) minmax(320px,1fr); gap: 20px; }
-  @media (max-width: 980px) { .sec-layout { grid-template-columns: 1fr; } }
+  @media (max-width: 980px) { .sec-layout { grid-template-columns: minmax(0, 1fr); } }
+  /* Wide tables scroll inside their card instead of widening the page. */
+  .sec-layout > * { min-width: 0; }
+  .sec-card { overflow-x: auto; }
 
   /* Wide tables get a horizontal-scroll wrapper so they never break the layout. */
   .sec-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }

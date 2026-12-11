@@ -46,6 +46,7 @@ a:hover {
 }
 
 .nav-brand {
+    white-space: nowrap;
     font-family: var(--font-serif);
     font-size: 19px;
     font-weight: 600;
@@ -66,6 +67,7 @@ a:hover {
 }
 
 .nav-tab {
+    white-space: nowrap;
     display: flex;
     align-items: center;
     padding: 0 14px;
@@ -293,6 +295,38 @@ a:hover {
 
 /* ===== Responsive ===== */
 
+/* Below ~1180px the brand, seven tabs and the right-hand buttons no longer
+   fit on one line: put the tabs on their own full-width row, scrolling
+   sideways if needed, instead of letting labels wrap or push the social
+   icons off-screen. Phones refine this further below. */
+@media (max-width: 1180px) {
+    .site-nav {
+        height: auto;
+    }
+    .nav-inner {
+        flex-wrap: wrap;
+        padding-top: 8px;
+    }
+    .nav-right {
+        margin-left: auto;
+    }
+    .nav-tabs {
+        order: 3;
+        width: calc(100% + 28px);
+        margin: 0 -14px;          /* first tab's text lines up with the brand */
+        height: 44px;
+        justify-content: flex-start;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        overflow-y: hidden;
+        scrollbar-width: none;
+    }
+    .nav-tabs::-webkit-scrollbar { display: none; }
+    .nav-tab {
+        flex-shrink: 0;
+    }
+}
+
 @media (max-width: 768px) {
     .site-nav {
         height: auto;
@@ -309,6 +343,7 @@ a:hover {
     .nav-tabs {
         order: 3;
         width: 100%;
+        margin: 0;
         justify-content: flex-start;
         height: auto;
         padding: 2px 4px 6px;
