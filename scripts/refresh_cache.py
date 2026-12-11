@@ -112,6 +112,15 @@ def _step_commodities_forecast():
     commodities_forecast.get_forecast_data()
 
 
+def _step_weo_indicators():
+    # Every IMF WEO indicator the /data series engine offers, so they all
+    # load from the committed cache even when the IMF API is slow.
+    from backend.data_sources.imf_weo import get_weo_data
+    from backend.series.providers import WEO_INDICATORS
+    for code in WEO_INDICATORS:
+        get_weo_data(code)
+
+
 # ── Scope tables ─────────────────────────────────────────────────────
 
 # TRADES scope: everything the trade-ideas surfaces depend on. Runs
@@ -133,6 +142,7 @@ FULL_ONLY_STEPS = [
     ('macro_model_fan_8',       _step_macro_model_fan_8),
     ('macro_model_fan_12',      _step_macro_model_fan_12),
     ('commodities_forecast',    _step_commodities_forecast),
+    ('weo_indicators',          _step_weo_indicators),
 ]
 
 

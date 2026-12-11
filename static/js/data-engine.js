@@ -229,6 +229,7 @@
         <td><span class="de-sname">${esc(m.name)}</span>
             <span class="de-smeta">${esc(shown)}</span>
             ${d && d.note ? `<span class="de-note-s">${esc(d.note)}</span>` : ''}
+            ${d && !d.points.length ? `<span class="de-note-s">${esc(m.source || 'The source')} returned no data for this series in this range. Try a longer range, or try again later.</span>` : ''}
             ${err ? `<span class="de-err">${esc(err === 'unknown series' ? 'Not found. The link may be out of date.' : err)}</span>` : ''}</td>
         <td><select data-role="t" aria-label="Transform">${TRANSFORMS.map(([k, l]) => {
           const off = rate && RATE_SAFE[k];
