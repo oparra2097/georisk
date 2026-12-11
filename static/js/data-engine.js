@@ -10,6 +10,8 @@
 
   const MAX_SERIES = 12;
   const COLORS = ['blue', 'red', 'green', 'amber', 'violet', 'cyan', 'orange', 'pink'];
+  const RANGES = ['1y', '3y', '5y', '10y', '20y', 'max'];
+  const TRANSFORM_IDS = ['level', 'pct_yoy', 'pct_pop', 'diff_pop', 'diff_yoy', 'index100'];
   const TRANSFORMS = [
     ['level', 'Level'], ['pct_yoy', '% y/y'], ['pct_pop', '% period'],
     ['diff_pop', 'Change, period'], ['diff_yoy', 'Change y/y'], ['index100', 'Index = 100'],
@@ -42,17 +44,24 @@
   let chart = null;
   let searchTimer = null;
   let loadSeq = 0;
+  let searchSeq = 0;
 
   // ── URL state ─────────────────────────────────────────────
 
   function readUrl() {
     const p = new URLSearchParams(location.search);
-    const ids = (p.get('s') || '').split(',').filter(Boolean).slice(0, MAX_SERIES);
+    const ids = (p.get('s') || '').split(',').filter(Boolean);
     const ts = (p.get('t') || '').split(',');
     const axs = (p.get('ax') || '').split(',');
-    state.series = ids.map((id, i) => ({ id, t: ts[i] || 'level', ax: axs[i] === 'R' ? 'R' : 'L' }));
-    state.range = p.get('r') || '10y';
-    state.freq = p.get('f') || '';
+    const seen = new Set();
+    state.series = [];
+    ids.forEach((id, i) => {
+      if (seen.has(id) || state.series.length >= MAX_SERIES) return;   // ignore duplicates
+      seen.add(id);
+      state.series.push({ id, t: TRANSFORM_IDS.includes(ts[i]) ? ts[i] : 'level', ax: axs[i] === 'R' ? 'R' : 'L' });
+    });
+    state.range = RANGES.includes(p.get('r')) ? p.get('r') : '10y';
+    state.freq = ['W', 'M', 'Q', 'A'].includes(p.get('f')) ? p.get('f') : '';
     state.how = p.get('h') === 'last' ? 'last' : 'mean';
     state.view = p.get('v') === 'table' ? 'table' : 'chart';
     state.q = p.get('q') || '';
@@ -77,20 +86,27 @@
   // ── Search ────────────────────────────────────────────────
 
   async function runSearch(append) {
+    if (append && state.offset == null) return;
+    const seq = ++searchSeq;
     const p = new URLSearchParams({ q: state.q, limit: '50', offset: String(append ? state.offset : 0) });
     Object.entries(state.filters).forEach(([k, v]) => v && p.set(k, v));
     $('de-count').textContent = 'Searching…';
+    $('de-more').disabled = true;
     try {
       const r = await fetch('/api/series/search?' + p);
       const data = await r.json();
-      data.results.forEach((m) => { metaCache[m.id] = m; });
-      state.results = append ? state.results.concat(data.results) : data.results;
+      if (seq !== searchSeq) return;          // a newer search replaced this one
+      data.results.forEach((m) => { if (!metaCache[m.id] || m.remote) metaCache[m.id] = m; });
+      const have = new Set(append ? state.results.map((m) => m.id) : []);
+      state.results = (append ? state.results : []).concat(data.results.filter((m) => !have.has(m.id)));
       state.total = data.total;
-      state.offset = state.results.length;
+      state.offset = data.next_offset;        // server cursor over local results
       renderFacets(data.facets);
       renderResults();
     } catch (e) {
-      $('de-count').textContent = 'Search failed. Try again.';
+      if (seq === searchSeq) $('de-count').textContent = 'Search failed. Try again.';
+    } finally {
+      if (seq === searchSeq) $('de-more').disabled = false;
     }
   }
 
@@ -122,7 +138,7 @@
           <span class="de-result-meta">${esc(metaLine(m))}</span></span>
         <span class="de-result-add" aria-hidden="true">${added.has(m.id) ? '✓' : '+'}</span>
       </button></li>`).join('');
-    $('de-more').hidden = state.results.length >= state.total;
+    $('de-more').hidden = state.offset == null;
   }
 
   // ── Browse + curated ──────────────────────────────────────
@@ -164,13 +180,26 @@
       delete state.data[id];
     } else {
       if (state.series.length >= MAX_SERIES) { toast(`Up to ${MAX_SERIES} series at a time.`); return; }
-      state.series.push({ id, t: 'level', ax: 'L' });
+      state.series.push({ id, t: defaultTransform(metaCache[id]), ax: 'L' });
     }
     renderResults();
     refresh();
   }
 
   function colorFor(i) { return Theme.c(COLORS[i % COLORS.length]); }
+  // Series 9-12 reuse the hues, dotted, so lines stay distinguishable.
+  function dashFor(i) { return i >= COLORS.length ? [2, 3] : undefined; }
+
+  // Series whose values are already rates or ratios (%, pp): a % change
+  // of them is meaningless, so only level / change transforms make sense.
+  function isRate(m) { return !!m && /%|pp\b|y\/y/.test(m.unit || ''); }
+
+  // Price indices are read as inflation, so start them at % y/y.
+  function defaultTransform(m) {
+    return m && /index/i.test(m.unit || '') && m.category === 'Prices' ? 'pct_yoy' : 'level';
+  }
+
+  const RATE_SAFE = { pct_yoy: 'diff_yoy', pct_pop: 'diff_pop' };
 
   function fmt(v) {
     if (v == null || isNaN(v)) return '—';
@@ -193,16 +222,21 @@
       const actual = d ? d.points.filter(([dt]) => !d.forecast_from || dt < d.forecast_from) : [];
       const last = actual.length ? actual[actual.length - 1] : null;
       const err = state.errors[s.id];
+      const rate = isRate(m);
+      const shown = d ? [m.source, m.region, FREQ_LABEL[m.frequency] || m.frequency, unitLabel(d)].filter(Boolean).join(' · ') : metaLine(m);
       return `<tr data-id="${esc(s.id)}">
-        <td><span class="de-swatch" style="background:${colorFor(i)}"></span></td>
+        <td><span class="de-swatch" style="background:${colorFor(i)}${i >= COLORS.length ? ';opacity:.6' : ''}"></span></td>
         <td><span class="de-sname">${esc(m.name)}</span>
-            <span class="de-smeta">${esc(metaLine(m))}</span>
-            ${err ? `<span class="de-err">${esc(err)}</span>` : ''}</td>
-        <td><select data-role="t" aria-label="Transform">${TRANSFORMS.map(([k, l]) =>
-          `<option value="${k}" ${k === s.t ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
+            <span class="de-smeta">${esc(shown)}</span>
+            ${d && d.note ? `<span class="de-note-s">${esc(d.note)}</span>` : ''}
+            ${err ? `<span class="de-err">${esc(err === 'unknown series' ? 'Not found. The link may be out of date.' : err)}</span>` : ''}</td>
+        <td><select data-role="t" aria-label="Transform">${TRANSFORMS.map(([k, l]) => {
+          const off = rate && RATE_SAFE[k];
+          return `<option value="${k}" ${k === s.t ? 'selected' : ''} ${off ? 'disabled title="Already a rate: use a change instead"' : ''}>${l}</option>`;
+        }).join('')}</select></td>
         <td><select data-role="ax" aria-label="Axis"><option value="L" ${s.ax === 'L' ? 'selected' : ''}>Left</option>
             <option value="R" ${s.ax === 'R' ? 'selected' : ''}>Right</option></select></td>
-        <td class="num">${last ? `${fmt(last[1])}<span class="de-sdate">${last[0]}</span>` : (d ? 'no data' : '…')}</td>
+        <td class="num">${last ? `${fmt(last[1])}<span class="de-sdate">${last[0]}</span>` : (d ? 'no data' : (err ? '—' : '…'))}</td>
         <td><button class="de-remove" data-role="rm" aria-label="Remove">×</button></td>
       </tr>`;
     }).join('');
@@ -252,8 +286,24 @@
       if (seq !== loadSeq) return;           // a newer request superseded this one
       state.data = {};
       state.errors = {};
-      (data.series || []).forEach((s) => { state.data[s.meta.id] = s; metaCache[s.meta.id] = s.meta; });
+      (data.series || []).forEach((s) => {
+        const prev = metaCache[s.meta.id];
+        if (prev && s.meta.name === s.meta.id.split(':').pop() && prev.name !== s.meta.name) {
+          s.meta = { ...s.meta, name: prev.name, unit: s.meta.unit || prev.unit };
+        }
+        state.data[s.meta.id] = s;
+        metaCache[s.meta.id] = s.meta;
+      });
       (data.errors || []).forEach((e) => { state.errors[e.id] = e.error; });
+      // A % change asked for on a series that is already a rate (e.g. from
+      // an old link): switch to the matching change and say so.
+      const fixed = state.series.filter((x) => RATE_SAFE[x.t] && isRate(metaCache[x.id]));
+      if (fixed.length) {
+        fixed.forEach((x) => { x.t = RATE_SAFE[x.t]; });
+        toast('Already a rate, so showing the change instead of a % change.');
+        refresh();
+        return;
+      }
       renderList();
       renderView();
       showStatus(Object.keys(state.data).length ? '' : 'No data for this selection.');
@@ -286,12 +336,38 @@
     $('de-foot').textContent = notes.join(' ');
   }
 
-  function renderChart() {
+  const PERIOD = { D: 'd/d', W: 'w/w', M: 'm/m', Q: 'q/q', A: 'y/y' };
+
+  // What the plotted numbers are measured in, after the transform.
+  function unitLabel(d) {
+    const u = d.meta.unit || '';
+    const pct = /%/.test(u);
+    switch (d.transform) {
+      case 'pct_yoy': return '% y/y';
+      case 'pct_pop': return '% ' + (PERIOD[d.meta.frequency] || 'period');
+      case 'diff_pop': return pct ? `pp change, ${PERIOD[d.meta.frequency] || 'period'}` : `change${u ? ', ' + u : ''}`;
+      case 'diff_yoy': return pct ? 'pp change y/y' : `change y/y${u ? ', ' + u : ''}`;
+      case 'index100': return 'index, start = 100';
+      default: return u;
+    }
+  }
+
+  function plotted() {
+    return state.series.map((s, i) => ({ s, i, d: state.data[s.id] })).filter((x) => x.d);
+  }
+
+  function axisTitle(side) {
+    const units = Array.from(new Set(plotted().filter((x) => (x.s.ax === 'R') === (side === 'R'))
+      .map((x) => unitLabel(x.d)).filter(Boolean)));
+    return units.length > 2 ? 'mixed units' : units.join(' / ');
+  }
+
+  // Chart.js config shared by the on-screen chart and the PNG export.
+  function chartConfig(forExport) {
     const labels = alignedDates();
-    const rightUsed = state.series.some((s) => s.ax === 'R' && state.data[s.id]);
-    const datasets = state.series.map((s, i) => {
-      const d = state.data[s.id];
-      if (!d) return null;
+    const rightUsed = plotted().some((x) => x.s.ax === 'R');
+    const annualOnly = plotted().every((x) => x.d.meta.frequency === 'A');
+    const datasets = plotted().map(({ s, i, d }) => {
       const map = new Map(d.points);
       const color = colorFor(i);
       const fc = d.forecast_from;
@@ -299,30 +375,32 @@
         label: `${d.meta.name} (${d.transform_label})`,
         data: labels.map((x) => (map.has(x) ? map.get(x) : null)),
         borderColor: color, backgroundColor: color,
-        borderWidth: 1.75, pointRadius: 0, pointHitRadius: 6, spanGaps: true, tension: 0,
+        borderWidth: forExport ? 2 : 1.75, pointRadius: 0, pointHitRadius: 6, spanGaps: true, tension: 0,
         yAxisID: s.ax === 'R' ? 'y2' : 'y',
-        segment: fc ? { borderDash: (ctx) => (labels[ctx.p1DataIndex] > fc ? [5, 4] : undefined) } : undefined,
+        borderDash: dashFor(i),
+        segment: fc ? { borderDash: (ctx) => (labels[ctx.p1DataIndex] >= fc ? [5, 4] : dashFor(i)) } : undefined,
       };
-    }).filter(Boolean);
-
-    const ink4 = Theme.c('ink-4');
-    const grid = Theme.c('rule');
-    const axis = (pos, show) => ({
-      position: pos, display: show,
-      grid: { color: pos === 'left' ? grid : 'transparent', drawTicks: false },
-      border: { color: Theme.c('rule-strong') },
-      ticks: { color: ink4, font: { size: 11 }, padding: 6, callback: (v) => fmt(v) },
     });
-    destroyChart();
-    chart = new Chart($('de-chart'), {
+    const fs = forExport ? 12 : 11;
+    const ink4 = Theme.c('ink-4');
+    const axis = (pos, show, title) => ({
+      position: pos, display: show,
+      grid: { color: pos === 'left' ? Theme.c('rule') : 'transparent', drawTicks: false },
+      border: { color: Theme.c('rule-strong') },
+      ticks: { color: ink4, font: { size: fs }, padding: 6, callback: (v) => fmt(v) },
+      title: { display: !!title, text: title, color: Theme.c('ink-3'), font: { size: fs } },
+    });
+    return {
       type: 'line',
       data: { labels, datasets },
       options: {
-        responsive: true, maintainAspectRatio: false, animation: false,
+        responsive: !forExport, maintainAspectRatio: false, animation: false,
+        devicePixelRatio: forExport ? 2 : undefined,
         interaction: { mode: 'index', intersect: false },
         plugins: {
           legend: { display: false },
           tooltip: {
+            enabled: !forExport,
             backgroundColor: Theme.c('surface'), borderColor: Theme.c('rule-strong'), borderWidth: 1,
             titleColor: Theme.c('ink'), bodyColor: Theme.c('ink-2'),
             filter: (item) => item.parsed.y != null,
@@ -333,15 +411,80 @@
           x: {
             grid: { display: false }, border: { color: Theme.c('rule-strong') },
             ticks: {
-              color: ink4, font: { size: 11 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 9,
-              callback: function (v) { const l = this.getLabelForValue(v); return l ? l.slice(0, 7) : ''; },
+              color: ink4, font: { size: fs }, maxRotation: 0, autoSkip: true, maxTicksLimit: forExport ? 10 : 9,
+              callback: function (v) {
+                const l = this.getLabelForValue(v);
+                return l ? (annualOnly ? l.slice(0, 4) : l.slice(0, 7)) : '';
+              },
             },
           },
-          y: axis('left', true),
-          y2: axis('right', rightUsed),
+          y: axis('left', true, axisTitle('L')),
+          y2: axis('right', rightUsed, rightUsed ? axisTitle('R') : ''),
         },
       },
-    });
+    };
+  }
+
+  function renderChart() {
+    destroyChart();
+    chart = new Chart($('de-chart'), chartConfig(false));
+  }
+
+  // "United States: Real GDP growth" + "Germany: Real GDP growth" ->
+  // "Real GDP growth: United States, Germany"; one region -> named once.
+  function chartTitle(names) {
+    const parts = names.map((n) => { const i = n.indexOf(': '); return i > 0 ? [n.slice(0, i), n.slice(i + 2)] : [null, n]; });
+    const list = (xs) => (xs.length <= 2 ? xs.join(' vs ') : xs.join(', '));
+    if (parts.every((p) => p[0])) {
+      const items = new Set(parts.map((p) => p[1]));
+      const regions = new Set(parts.map((p) => p[0]));
+      if (items.size === 1 && names.length > 1) return `${parts[0][1]}: ${parts.map((p) => p[0]).join(', ')}`;
+      if (regions.size === 1) return `${parts[0][0]}: ${list(parts.map((p) => p[1]))}`;
+    }
+    return names.length <= 2 ? names.join(' vs ') : `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`;
+  }
+
+  function monthYear(iso) {
+    const [y, m] = iso.split('-').map(Number);
+    return new Date(Date.UTC(y, m - 1, 15)).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+  }
+
+  // PNG: a fixed-size chart drawn off-screen (same look at any window
+  // width), with title, subtitle, legend and source added by ChartExport.
+  function exportPng() {
+    const items = plotted();
+    if (!items.length) return;
+    const title = chartTitle(items.map((x) => x.d.meta.name));
+    const dates = alignedDates();
+    const freqs = Array.from(new Set(items.map((x) => FREQ_LABEL[x.d.meta.frequency] || x.d.meta.frequency)));
+    const freqText = state.freq
+      ? `${FREQ_LABEL[state.freq]} ${state.how === 'last' ? 'end-of-period values' : 'averages'}`
+      : `${freqs.join(' and ')} data`;
+    const subtitle = dates.length ? `${freqText} · ${monthYear(dates[0])} – ${monthYear(dates[dates.length - 1])}` : freqText;
+    const rightUsed = items.some((x) => x.s.ax === 'R');
+    const legend = items.map(({ s, i, d }) => ({
+      label: `${d.meta.name}: ${unitLabel(d) || d.transform_label}${rightUsed ? (s.ax === 'R' ? ' (right)' : ' (left)') : ''}`,
+      color: colorFor(i),
+      dash: dashFor(i),
+    }));
+    if (items.some((x) => x.d.forecast_from)) legend.push({ label: 'Forecast', color: Theme.c('ink-4'), dashed: true });
+    const srcs = Array.from(new Set(items.map((x) => x.d.meta.source))).join(', ');
+
+    const holder = document.createElement('div');
+    holder.style.cssText = 'position:fixed;left:-10000px;top:0;width:1120px;height:520px;';
+    const canvas = document.createElement('canvas');
+    canvas.style.cssText = 'width:1120px;height:520px;';
+    canvas.width = 1120;
+    canvas.height = 520;
+    holder.appendChild(canvas);
+    document.body.appendChild(holder);
+    const c = new Chart(canvas, chartConfig(true));
+    try {
+      ChartExport.download(canvas, { title, subtitle, legend, source: `${srcs}; Parra Macro` });
+    } finally {
+      c.destroy();
+      holder.remove();
+    }
   }
 
   function renderTable() {
@@ -437,12 +580,7 @@
     $('de-how').addEventListener('change', (e) => { state.how = e.target.value; refresh(); });
     $('de-xlsx').addEventListener('click', () => download('xlsx'));
     $('de-csv').addEventListener('click', () => download('csv'));
-    $('de-png').addEventListener('click', () => {
-      const names = Object.values(state.data).map((s) => s.meta.name);
-      const title = names.length <= 2 ? names.join(' vs ') : `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`;
-      const srcs = Array.from(new Set(Object.values(state.data).map((s) => s.meta.source))).join(', ');
-      ChartExport.download($('de-chart'), { title, source: srcs + '; Parra Macro' });
-    });
+    $('de-png').addEventListener('click', exportPng);
     $('de-link').addEventListener('click', async () => {
       try { await navigator.clipboard.writeText(location.href); toast('Link copied'); }
       catch (e) { toast('Copy failed. The address bar has the link.'); }

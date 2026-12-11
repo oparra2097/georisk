@@ -198,12 +198,14 @@ body { background: var(--bg); }
     cursor: pointer; padding: 0 4px; line-height: 1;
 }
 .de-remove:hover { color: var(--neg); }
-.de-err { color: var(--neg); font-size: 12px; }
+.de-err { display: block; color: var(--red-text); font-size: 12px; margin-top: 2px; }
+.de-note-s { display: block; color: var(--ink-4); font-size: 12px; font-style: italic; margin-top: 2px; }
 
 .de-chart { position: relative; height: 440px; margin-top: 16px; }
 .de-status {
-    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-    color: var(--ink-4); font-size: 14px; background: color-mix(in srgb, var(--bg) 60%, transparent);
+    margin-top: 12px;
+    font-size: 14px;
+    color: var(--ink-4);
 }
 
 .de-table-wrap { margin-top: 16px; max-height: 520px; overflow: auto; border: 1px solid var(--rule); border-radius: 6px; }
@@ -230,17 +232,41 @@ body { background: var(--bg); }
     font-size: 13px; z-index: 50;
 }
 
+/* Two-row site nav below 1180px (see site.css): narrower finder, and keep
+   it clear of the taller sticky nav. */
+@media (max-width: 1180px) {
+    .de-layout { grid-template-columns: 300px minmax(0, 1fr); gap: 20px; }
+    .de-finder { top: 96px; max-height: calc(100vh - 112px); }
+}
+
 @media (max-width: 960px) {
     .de { padding: 20px 16px 48px; }
     .de-layout { grid-template-columns: 1fr; }
     .de-finder { position: static; max-height: 60vh; }
     .de-actions { margin-left: 0; }
     .de-chart { height: 320px; }
-    .de-list th:nth-child(4), .de-list td:nth-child(4) { display: none; }
 }
 
+/* Phones: each series becomes two lines, name across the full width
+   with its controls and latest value underneath. */
 @media (max-width: 600px) {
+    .de-list thead { display: none; }
+    .de-list tr {
+        display: grid;
+        grid-template-columns: 16px minmax(0, 1fr) auto auto;
+        grid-template-areas: "sw name name rm" ". t ax last";
+        gap: 6px 8px;
+        align-items: center;
+        padding: 8px 0;
+        border-bottom: 1px solid var(--rule);
+    }
+    .de-list td { padding: 0; border: none; }
+    .de-list td:nth-child(1) { grid-area: sw; }
+    .de-list td:nth-child(2) { grid-area: name; }
+    .de-list td:nth-child(3) { grid-area: t; }
+    .de-list td:nth-child(4) { grid-area: ax; }
+    .de-list td:nth-child(5) { grid-area: last; }
+    .de-list td:nth-child(6) { grid-area: rm; }
     .de-list .de-smeta { display: none; }
-    .de-list select { max-width: 120px; }
-    .de-list td { padding: 8px 4px; }
+    .de-list select { max-width: 140px; }
 }

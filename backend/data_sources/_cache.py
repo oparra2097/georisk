@@ -114,7 +114,8 @@ def _disk_path(namespace: str, key: str, root: Optional[str] = None) -> str:
 
 
 def _load_from_disk(namespace: str, key: str) -> Tuple[Optional[Any], float]:
-    """Return ``(data, mtime)`` for the newest available disk entry.
+    """Return ``(data, mtime)`` for the newest available disk entry that
+    holds data (falling back to the newest entry if none do).
 
     Checks both ``_write_root()/<namespace>_cache/<key>.json`` (live
     Flask writes / persistent disk) and ``_REPO_CACHE_DIR/<namespace>_cache/
@@ -136,8 +137,10 @@ def _load_from_disk(namespace: str, key: str) -> Tuple[Optional[Any], float]:
             print(f'[_cache] disk read failed for {namespace}/{key} at {path}: {e}')
     if not candidates:
         return None, 0.0
-    # Return the newest.
-    return max(candidates, key=lambda pair: pair[1])
+    # Newest entry that actually holds data; a newer failed fetch (empty or
+    # error-marked payload) never hides an older good one.
+    good = [c for c in candidates if not _looks_failed(c[0])]
+    return max(good or candidates, key=lambda pair: pair[1])
 
 
 def _save_to_disk(namespace: str, key: str, data: Any, ts: float) -> None:
@@ -247,6 +250,20 @@ def cache_peek(fn: Callable, *args, **kwargs) -> Tuple[bool, Any]:
 # ── Decorator ───────────────────────────────────────────────────────────
 
 
+def _looks_failed(value: Any) -> bool:
+    """True for a payload that carries no data: None / [] / {}, or a dict
+    with an error marker (top-level or under 'meta') and no non-empty
+    list/dict values besides 'meta'."""
+    if value is None or value == [] or value == {}:
+        return True
+    if isinstance(value, dict):
+        meta = value.get('meta') if isinstance(value.get('meta'), dict) else {}
+        if value.get('error') or meta.get('error'):
+            return not any(isinstance(v, (list, dict)) and v
+                           for k, v in value.items() if k != 'meta')
+    return False
+
+
 def cached(namespace: str, ttl: float, disk: bool = True,
            serve_stale_on_error: bool = True) -> Callable:
     """Decorator that caches the return value of a function.
@@ -280,6 +297,16 @@ def cached(namespace: str, ttl: float, disk: bool = True,
                         print(f'[_cache] {namespace}/{key} serving stale after error: {e}')
                         return stale
                 raise
+            # Many fetchers catch their own errors and *return* an empty
+            # or error-marked payload instead of raising. Don't let that
+            # replace good data: keep the previous payload and re-stamp it,
+            # so the source is retried after the normal TTL, not per request.
+            if serve_stale_on_error and _looks_failed(fresh):
+                stale = stale_read(namespace, key, disk=disk)
+                if stale is not None and not _looks_failed(stale):
+                    print(f'[_cache] {namespace}/{key} fetch returned no data; keeping previous payload')
+                    cache_put(namespace, key, stale, disk=disk)
+                    return stale
             cache_put(namespace, key, fresh, disk=disk)
             return fresh
         # Expose cache metadata so cache_peek(wrapper, *args) can
